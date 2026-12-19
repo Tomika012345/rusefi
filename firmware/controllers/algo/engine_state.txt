@@ -66,6 +66,8 @@ struct_no_prefix engine_state_s
 	float luaSoftSparkSkip
 	float luaHardSparkSkip
 	float tractionControlSparkSkip
+	float revLimitSoftCut;Rev limiter soft cut;"%", 1, 0, 0, 100, 1
+	float revLimitSoftCutIntegral;Rev limiter soft cut integral;"%", 1, 0, -100, 100, 1
 
 	uint32_t fuelInjectionCounter;Fuel: Injection counter
 	uint32_t globalSparkCounter;Ign: Spark counter

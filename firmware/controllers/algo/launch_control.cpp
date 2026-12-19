@@ -150,7 +150,6 @@ void LaunchControlBase::update() {
 		isLaunchLatched = false;
 		activateSwitchCondition = false;
 		sparkSkipRatio = 0;
-		resetPid();
 		return;
 	}
 
@@ -159,77 +158,51 @@ void LaunchControlBase::update() {
 	isLaunchCondition = (launchCondition == LaunchCondition::Launch);
 	isPreLaunchCondition = (launchCondition == LaunchCondition::PreLaunch);
 
-	if (engineConfiguration->launchPidEnabled) {
-		// [tag:launch_pid] in closed-loop mode the hard cut is only a safety net above the PID targets
-		retardThresholdRpm = engineConfiguration->launchPidHardCutRpmOffset > 0
-			? engineConfiguration->launchRpm + engineConfiguration->launchPidHardCutRpmOffset
-			: INT32_MAX;
-		updatePid(rpm);
-		sparkSkipRatio = engineConfiguration->launchSparkCutEnable ? launchPidCutPercent / 100.0f : 0;
-		return;
-	}
-	resetPid();
-
 	//and still recalculate in case user changed the values
-	retardThresholdRpm = engineConfiguration->launchRpm;
+	const bool hold = isRpmHoldWanted();
+	// [tag:launch_rpm_hold] with the hold, the full spark and fuel cut moves up by the margin
+	retardThresholdRpm = engineConfiguration->launchRpm + (hold ? config->launchRpmHoldHardCutMargin : 0);
 
-	sparkSkipRatio = calculateSparkSkipRatio(rpm);
+	if (hold) {
+		const efitick_t nowNt = getTimeNowNt();
+		float dt = 0;
+		if (m_holdWasActive) {
+			dt = m_holdTimer.getElapsedSecondsAndReset(nowNt);
+		} else {
+			m_holdTimer.reset(nowNt);
+			m_hold.reset();
+		}
+		m_holdWasActive = true;
+		sparkSkipRatio = m_hold.update(rpm, engineConfiguration->launchRpm, calculateOpenLoopRampRatio(rpm),
+			getLaunchRpmHoldParams(), dt);
+	} else {
+		if (m_holdWasActive) {
+			m_hold.reset();
+		}
+		m_holdWasActive = false;
+		sparkSkipRatio = calculateSparkSkipRatio(rpm);
+	}
+	isLaunchRpmHoldActive = hold;
+	launchRpmHoldCut = hold ? sparkSkipRatio * 100 : 0;
+	launchRpmHoldIntegral = m_hold.getIntegral() * 100;
 }
 
-void LaunchControlBase::resetPid() {
-	if (m_pidWasActive) {
-		m_retardPid.reset();
-		m_cutPid.reset();
-	}
-	m_pidWasActive = false;
-	isLaunchPidActive = false;
-	launchPidRetard = 0;
-	launchPidCutPercent = 0;
+bool LaunchControlBase::isRpmHoldWanted() const {
+	return engineConfiguration->launchControlEnabled && engineConfiguration->launchSparkCutEnable
+		&& config->launchRpmHoldEnabled && (isLaunchCondition || isPreLaunchCondition);
 }
 
-/**
- * [tag:launch_pid] Closed-loop launch: retard first, then cut.
- * Both loops run while the launch switch/speed/TPS gates hold and RPM is inside the launch window.
- * The retard loop targets Launch RPM; the cut loop targets Launch RPM + launchPidCutRpmOffset,
- * so ignition cut is only added when timing retard alone cannot hold the engine speed.
- */
-void LaunchControlBase::updatePid(float rpm) {
-	if (!(isLaunchCondition || isPreLaunchCondition)) {
-		resetPid();
-		return;
-	}
-
-	const efitick_t nowNt = getTimeNowNt();
-	if (!m_pidWasActive) {
-		m_retardPid.initPidClass(&engineConfiguration->launchRetardPid);
-		m_cutPid.initPidClass(&engineConfiguration->launchCutPid);
-		m_retardPid.conditionalIntegration = true;
-		m_cutPid.conditionalIntegration = true;
-		m_retardPid.reset();
-		m_cutPid.reset();
-		m_pidTimer.reset(nowNt);
-		m_pidWasActive = true;
-	}
-
-	// first call after activation uses the nominal fast callback period
-	float dTime = m_pidTimer.getElapsedSecondsAndReset(nowNt);
-	if (!(dTime > 0.0005f) || dTime > 0.1f) {
-		dTime = 0.005f;
-	}
-
-	const float retardTarget = engineConfiguration->launchRpm;
-	const float cutTarget = retardTarget + engineConfiguration->launchPidCutRpmOffset;
-
-	// Pid computes (target - input): pass RPM as 'target' so that overshoot gives a positive output
-	launchPidRetard = maxF(0, m_retardPid.getOutput(rpm, retardTarget, dTime));
-	launchPidCutPercent = clampF(0, m_cutPid.getOutput(rpm, cutTarget, dTime), 100);
-	isLaunchPidActive = true;
+bool LaunchControlBase::isIgnitionCutActive() const {
+	return engineConfiguration->launchControlEnabled && engineConfiguration->launchSparkCutEnable && sparkSkipRatio > 0;
 }
 
-float LaunchControlBase::getPidTimingRetard() const {
-	return (engineConfiguration->launchControlEnabled && engineConfiguration->launchPidEnabled && isLaunchPidActive)
-		? launchPidRetard
-		: 0;
+LaunchRpmHoldController::Params getLaunchRpmHoldParams() {
+	return {
+		(float)config->launchRpmHoldP,
+		(float)config->launchRpmHoldI,
+		(float)config->launchRpmHoldMaxCut,
+		(float)config->launchRpmHoldHardCutMargin,
+	};
 }
 
 bool LaunchControlBase::isLaunchRpmRetardCondition() const {
@@ -248,20 +221,25 @@ bool LaunchControlBase::isLaunchFuelRpmRetardCondition() const {
 	return isLaunchRpmRetardCondition() && engineConfiguration->launchFuelCutEnable;
 }
 
+float LaunchControlBase::calculateOpenLoopRampRatio(const float rpm) const {
+	const int launchRpm = engineConfiguration->launchRpm;
+	const int sparkSkipStartRpm = launchRpm - engineConfiguration->launchRpmWindow;
+	if (rpm < sparkSkipStartRpm) {
+		return 0;
+	}
+	const float initialIgnitionCutRatio = engineConfiguration->initialIgnitionCutPercent / 100.0f;
+	const int sparkSkipEndRpm = launchRpm - engineConfiguration->launchCorrectionsEndRpm;
+	const float finalIgnitionCutRatio = engineConfiguration->finalIgnitionCutPercentBeforeLaunch / 100.0f;
+	return interpolateClamped(sparkSkipStartRpm, initialIgnitionCutRatio, sparkSkipEndRpm, finalIgnitionCutRatio, rpm);
+}
+
 float LaunchControlBase::calculateSparkSkipRatio(const float rpm) const {
 	float result = 0.0f;
 	if (engineConfiguration->launchControlEnabled && engineConfiguration->launchSparkCutEnable) {
 		if (isLaunchCondition) {
 			result = 1.0f;
 		} else if (isPreLaunchCondition) {
-			const int launchRpm = engineConfiguration->launchRpm;
-			const int sparkSkipStartRpm = launchRpm - engineConfiguration->launchRpmWindow;
-			if (sparkSkipStartRpm <= rpm) {
-				const float initialIgnitionCutRatio = engineConfiguration->initialIgnitionCutPercent / 100.0f;
-				const int sparkSkipEndRpm = launchRpm - engineConfiguration->launchCorrectionsEndRpm;
-				const float finalIgnitionCutRatio = engineConfiguration->finalIgnitionCutPercentBeforeLaunch / 100.0f;
-				result = interpolateClamped(sparkSkipStartRpm, initialIgnitionCutRatio, sparkSkipEndRpm, finalIgnitionCutRatio, rpm);
-			}
+			result = calculateOpenLoopRampRatio(rpm);
 		}
 	}
 	return result;
@@ -299,19 +277,30 @@ void SoftSparkLimiter::updateTargetSkipRatio(
 
 static tinymt32_t tinymt;
 
-bool SoftSparkLimiter::shouldSkip(size_t firingIndex)  {
-	if (targetSkipRatio == 0) {
+void SoftSparkLimiter::setPattern(launchCutPattern_e p_pattern) {
+	if (!allowHardCut) {
+		// [tag:launch_cut_pattern] the soft limiter keeps its random no-two-in-a-row behaviour
+		return;
+	}
+	if (p_pattern != pattern) {
+		evenAccumulator = 0;
+		std::fill(std::begin(slotSkips), std::end(slotSkips), 0);
+	}
+	pattern = p_pattern;
+}
+
+bool SoftSparkLimiter::shouldSkip(size_t firingSlot)  {
+	if (targetSkipRatio == 0 || (!allowHardCut && wasJustSkipped)) {
 		wasJustSkipped = false;
-		cycleAccumulator = 0;
-		lastFiringIndex = -1;
+		if (targetSkipRatio == 0) {
+			evenAccumulator = 0;
+		}
 		return false;
 	}
-	if (engineConfiguration->sparkCutPattern != SCP_RANDOM) {
-		return patternSkip(firingIndex);
-	}
-	if (!allowHardCut && wasJustSkipped) {
-		wasJustSkipped = false;
-		return false;
+
+	if (allowHardCut && (pattern == LCP_EVEN || pattern == LCP_EVEN_ROTATING)) {
+		wasJustSkipped = evenSkip(firingSlot);
+		return wasJustSkipped;
 	}
 
 	float random = tinymt32_generate_float(&tinymt);
@@ -320,51 +309,47 @@ bool SoftSparkLimiter::shouldSkip(size_t firingIndex)  {
 }
 
 /**
- * [tag:spark_cut_pattern] A new engine cycle starts when the firing index does not move forward.
- * The cuts of a cycle come from an accumulator, so a 30 % request averages 30 % over cycles instead of
- * rounding per cycle; they are spread evenly over the cycle and the start rotates by one each cycle.
+ * [tag:launch_cut_pattern] Even: an accumulator gains the ratio on every spark and skips each time it reaches
+ * one, so skips are evenly spaced. At ratios that are multiples of 1/cylinders that always hits the same
+ * cylinders. Even rotating counts skips per firing slot and moves a skip on to the next spark while the
+ * chosen slot is rotationImbalanceLimit skips ahead of the least-skipped one.
  */
-bool SoftSparkLimiter::patternSkip(size_t firingIndex) {
-	size_t cylinders = engineConfiguration->cylindersCount;
-	if (cylinders < 1) {
-		cylinders = 1;
+bool SoftSparkLimiter::evenSkip(size_t firingSlot) {
+	if (targetSkipRatio >= 1) {
+		return true;
 	}
-	if (cylinders > 32) {
-		cylinders = 32;
+	evenAccumulator += targetSkipRatio;
+	if (evenAccumulator < 1) {
+		return false;
 	}
-	firingIndex %= cylinders;
-	if (lastFiringIndex < 0 || static_cast<int>(firingIndex) <= lastFiringIndex) {
-		startCycle(cylinders);
-	}
-	lastFiringIndex = static_cast<int>(firingIndex);
-	wasJustSkipped = ((cutMask >> firingIndex) & 1u) != 0;
-	return wasJustSkipped;
-}
-
-void SoftSparkLimiter::startCycle(size_t cylinders) {
-	const bool paired = engineConfiguration->sparkCutPattern == SCP_PAIRED && cylinders >= 2 && cylinders % 2 == 0;
-	// Paired works on cylinder pairs 360 degrees apart: firing positions k and k + cylinders / 2
-	const size_t slots = paired ? cylinders / 2 : cylinders;
-	const float ratio = clampF(0, targetSkipRatio, 1);
-
-	cycleAccumulator += ratio * slots;
-	size_t cuts = static_cast<size_t>(cycleAccumulator);
-	if (cuts >= slots) {
-		cuts = slots;
-		cycleAccumulator = 0;
-	} else {
-		cycleAccumulator -= cuts;
-	}
-	rotation = (rotation + 1) % slots;
-
-	cutMask = 0;
-	for (size_t j = 0; j < cuts; j++) {
-		const size_t slot = (rotation + j * slots / cuts) % slots;
-		cutMask |= 1u << slot;
-		if (paired) {
-			cutMask |= 1u << (slot + slots);
+	if (pattern == LCP_EVEN_ROTATING) {
+		size_t cylinders = engineConfiguration->cylindersCount;
+		if (cylinders < 1) {
+			cylinders = 1;
+		}
+		if (cylinders > MAX_CYLINDER_COUNT) {
+			cylinders = MAX_CYLINDER_COUNT;
+		}
+		const size_t slot = firingSlot % cylinders;
+		uint16_t least = slotSkips[0];
+		for (size_t i = 1; i < cylinders; i++) {
+			if (slotSkips[i] < least) {
+				least = slotSkips[i];
+			}
+		}
+		if (slotSkips[slot] - least >= rotationImbalanceLimit) {
+			// keep the accumulated skip for the next spark
+			return false;
+		}
+		slotSkips[slot]++;
+		if (least > 0) {
+			for (size_t i = 0; i < cylinders; i++) {
+				slotSkips[i] -= least;
+			}
 		}
 	}
+	evenAccumulator -= 1;
+	return true;
 }
 
 void initLaunchControl() {

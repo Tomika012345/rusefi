@@ -13,6 +13,7 @@
 
 #include "rolling_launch_state_generated.h"
 #include <rusefi/timer.h>
+#include "launch_rpm_hold.h"
 
 class RollingLaunchControl : public rolling_launch_state_s, public EngineModule {
 public:
@@ -20,6 +21,8 @@ public:
 
 	void setDefaultConfiguration() override;
 	void onSlowCallback() override;
+	// [tag:launch_rpm_hold] the closed-loop hold runs at the fast rate; arming and capture stay in the slow callback
+	void onFastCallback() override;
 	void onEngineStop() override;
 	void onConfigurationChange(engine_configuration_s const* previousConfig) override;
 
@@ -29,10 +32,15 @@ public:
 	float getFuelCoefficient() const;
 	// Ignition timing pulled (deg): flat retard while held, linear decay to zero during ramp-out.
 	float getTimingRetard() const;
+	// Armed with the closed-loop RPM hold on
+	bool isRpmHoldActive() const;
 
 private:
 	void reset();
 	Timer m_rampTimer;
 	bool m_prevArmed = false;
 	float m_rampStartRetard = 0;
+	LaunchRpmHoldController m_hold;
+	Timer m_holdTimer;
+	bool m_holdWasActive = false;
 };

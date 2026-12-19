@@ -2,6 +2,7 @@
 
 #include "shutdown_controller.h"
 #include "max_limit_with_hysteresis.h"
+#include "launch_rpm_hold.h"
 
 #include <cstdint>
 
@@ -115,6 +116,20 @@ public:
 	bool allowTriggerInput() const;
 
 	void updateRevLimit(float rpm);
+	/**
+	 * [tag:rev_limit_soft_cut] Closed-loop partial ignition cut holding RPM below the RPM limit.
+	 */
+	void updateRevLimitSoftCut(float rpm, efitick_t nowNt);
+	// Spark skip ratio 0..1 summed into the hard spark limiter
+	float getRevLimitSoftCutRatio() const {
+		return m_softCutRatio;
+	}
+	float getRevLimitSoftCutIntegral() const {
+		return m_softCut.getIntegral();
+	}
+	bool isRevLimitSoftCutActive() const {
+		return m_softCutRatio > 0;
+	}
 	angle_t getLimitingTimingRetard() const;
 	float getLimitingFuelCorrection() const;
 
@@ -153,6 +168,11 @@ private:
 
 	angle_t m_timingRetard = 0;
 	float m_fuelCorrection = 1.0f;
+
+	LaunchRpmHoldController m_softCut;
+	Timer m_softCutTimer;
+	bool m_softCutWasActive = false;
+	float m_softCutRatio = 0;
 
 	// todo: migrate to engineState->desiredRpmLimit to get this variable logged
 	float m_revLimit;

@@ -42,3 +42,5 @@ void setEtbPID(float p, float i, float d);
 // previousConfiguration: nullptr while defaults are applied and at start-up, the currently
 // running configuration on burn.
 bool applyDefaultsOrFixAfterBurn(const engine_configuration_s* previousConfiguration);
+void setLaunchRpmHoldDefaults();
+void setRevLimitSoftCutDefaults();

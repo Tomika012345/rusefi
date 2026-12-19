@@ -510,21 +510,6 @@ static void setDefaultEngineConfiguration() {
 	engineConfiguration->launchRpmWindow = 500;
     engineConfiguration->launchSpeedThreshold = 30;
 
-	// [tag:launch_pid] closed-loop launch defaults: off, conservative gains
-	engineConfiguration->launchPidEnabled = false;
-	engineConfiguration->launchPidCutRpmOffset = 150;
-	engineConfiguration->launchPidHardCutRpmOffset = 500;
-	engineConfiguration->launchRetardPid.pFactor = 0.02f;	// deg per rpm of overshoot
-	engineConfiguration->launchRetardPid.iFactor = 0.05f;
-	engineConfiguration->launchRetardPid.dFactor = 0;
-	engineConfiguration->launchRetardPid.minValue = 0;
-	engineConfiguration->launchRetardPid.maxValue = 20;		// deg
-	engineConfiguration->launchCutPid.pFactor = 0.1f;		// % cut per rpm of overshoot
-	engineConfiguration->launchCutPid.iFactor = 0.2f;
-	engineConfiguration->launchCutPid.dFactor = 0;
-	engineConfiguration->launchCutPid.minValue = 0;
-	engineConfiguration->launchCutPid.maxValue = 80;		// %
-
 	engineConfiguration->engineSnifferRpmThreshold = 2500;
 
 	/**

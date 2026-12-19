@@ -80,6 +80,44 @@ void LimpManager::updateRevLimit(float rpm) {
 	m_fuelCorrection = 1.0f + fuelAdded / 100;
 }
 
+/**
+ * [tag:rev_limit_soft_cut] Holds RPM at limit - revLimitHoldBelow. Feed-forward ramps from the initial to the
+ * final cut across revLimitSoftCutWindow below that point; the shared PI controller adds the rest. Follows the
+ * constant or coolant-based limit from updateRevLimit().
+ */
+void LimpManager::updateRevLimitSoftCut(float rpm, efitick_t nowNt) {
+	const bool enabled = config->revLimitSoftCutEnabled && engineConfiguration->cutSparkOnHardLimit;
+	const float holdRpm = m_revLimit - config->revLimitHoldBelow;
+	const float windowStart = holdRpm - config->revLimitSoftCutWindow;
+	if (!enabled || rpm < windowStart) {
+		if (m_softCutWasActive) {
+			m_softCut.reset();
+		}
+		m_softCutWasActive = false;
+		m_softCutRatio = 0;
+		return;
+	}
+	float dt = 0;
+	if (m_softCutWasActive) {
+		dt = m_softCutTimer.getElapsedSecondsAndReset(nowNt);
+	} else {
+		m_softCutTimer.reset(nowNt);
+		m_softCut.reset();
+	}
+	m_softCutWasActive = true;
+
+	const float initial = config->revLimitInitialCut / 100.0f;
+	const float final = config->revLimitFinalCut / 100.0f;
+	const float feedForward = holdRpm > windowStart ? interpolateClamped(windowStart, initial, holdRpm, final, rpm) : final;
+	const LaunchRpmHoldController::Params params = {
+		(float)config->revLimitHoldP,
+		(float)config->revLimitHoldI,
+		(float)config->revLimitHoldMaxCut,
+		(float)config->revLimitHoldBelow,
+	};
+	m_softCutRatio = m_softCut.update(rpm, holdRpm, feedForward, params, dt);
+}
+
 bool LimpManager::shouldReportCutWarning(efitick_t nowNt) {
 	// Use 64-bit ticks: Timer's elapsed helpers saturate at UINT32_MAX ticks.
 	if (nowNt - m_lastCutWarning.get() < MS2NT(30000)) {
@@ -138,6 +176,8 @@ void LimpManager::updateState(float rpm, efitick_t nowNt) {
 	}
 
 	updateRevLimit(rpm);
+	updateRevLimitSoftCut(rpm, nowNt);
+	// the hysteresis cut stays exactly at the limit: the absolute ceiling above any soft cut
 	if (m_revLimitHysteresis.test(rpm, m_revLimit, resumeRpm)) {
 		if (engineConfiguration->cutFuelOnHardLimit) {
 			allowFuel.clear(ClearReason::HardLimit);

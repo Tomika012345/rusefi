@@ -170,27 +170,64 @@ instance. Lua and the selected traction-control skip path can add requests;
 the sum is not clamped in `updateTargetSkipRatio()`.
 
 At each eligible ignition event, `spark_logic.cpp` uses the limiters to decide
-whether to skip scheduling that event. It passes the event's firing-order
-position. `sparkCutPattern` selects how a partial ratio picks sparks, for both
-limiters and therefore for every requester (open-loop and PID launch, traction
-control, shift torque reduction, rolling launch, Lua):
+whether to skip scheduling that event, passing the event's firing-order slot to
+the hard limiter. The `luaIgnitionSkip` output reports this combined per-event
+decision despite its Lua-specific name.
 
-- **Random** (default): a pseudorandom comparison against the ratio per event,
-  so there is no fixed cylinder pattern. The soft limiter keeps its rule of
-  never skipping twice in a row.
-- **Rolling**: at the start of each engine cycle an accumulator turns the ratio
-  into a whole number of cuts (so 30 % on four cylinders averages 1.2 cuts per
-  cycle). The cuts are spread evenly over the cycle's firing positions, and the
-  starting position rotates by one each cycle, so every cylinder is cut equally
-  often.
-- **Paired**: the same, but per pair of firing positions `k` and `k + N/2`
-  (360° apart), both members cut together. Odd cylinder counts use Rolling.
+### Cut patterns
 
-A cycle starts whenever the firing position does not move forward, so an event
-another limiter or check skipped first does not stall the pattern. The pattern
-limiters do not apply the soft limiter's no-two-in-a-row rule. The
-`luaIgnitionSkip` output reports the combined per-event decision despite its
-Lua-specific name.
+`SoftSparkLimiter::setPattern()` selects how the hard limiter turns a ratio into
+skipped sparks (`launchCutPattern_e`):
+
+- **Random**: an independent pseudorandom draw per spark.
+- **Even**: an accumulator gains the ratio on every spark and skips each time it
+  reaches one, so skips are evenly spaced. At ratios that are multiples of
+  1/cylinders the skips always land on the same cylinders.
+- **Even rotating**: as Even, but skips are counted per firing slot. While the
+  chosen slot is `rotationImbalanceLimit` (8) skips ahead of the least-skipped
+  slot, the accumulated skip moves on to the next spark.
+
+`EngineState::updateSparkSkip()` picks the pattern every fast loop:
+`launchCutPattern` while launch cuts ignition (open-loop ramp or RPM hold,
+`isIgnitionCutActive()`) or rolling launch is armed, else `revLimitCutPattern`
+while the rev limiter soft cut is active, else Random. The hard limiter sums all
+requests, so traction control and Lua hard skips follow the selected pattern
+while one of these owners is active. The soft limiter ignores patterns and keeps
+its random no-two-in-a-row rule. Changing the pattern clears the accumulator and
+the slot counters.
+
+### Closed-loop RPM hold
+
+`LaunchRpmHoldController` (`launch_rpm_hold.cpp`) is a PI controller shared by
+standing launch, rolling launch and the [rev limiter soft cut](rev_limiters.md):
+
+```text
+cut = clamp(ff + P/100 * (rpm - target)/100 + I, 0, maxCut)
+```
+
+P is cut % per 100 rpm of error, I is cut % per second per 100 rpm. The integral
+moves only while RPM is at least `target - margin`, never further into a
+saturated output, and stays within +/- maxCut. Steps of zero, negative or more
+than 100 ms skip the integral. Above `target + margin` the controller returns a
+100% cut and keeps its integral.
+
+Standing launch uses it when `launchControlEnabled`, Ignition Cut,
+`launchRpmHoldEnabled` and pre-launch or launch hold. The target is Launch RPM
+and the feed-forward is `calculateOpenLoopRampRatio()`, the existing
+initial-to-final ramp (clamped at the final value from the end of the ramp on),
+so an existing tune approaches the same way. The hold replaces the 100% skip at
+Launch RPM, and `retardThresholdRpm` (the full spark and fuel cut) moves to
+Launch RPM + `launchRpmHoldHardCutMargin`. That shift happens only while the
+hold and Ignition Cut are both on. Timing, the fuel adder and the launch state
+logic are unchanged. The controller resets whenever the hold stops. Live data:
+`isLaunchRpmHoldActive`, `launchRpmHoldCut`, `launchRpmHoldIntegral`.
+
+The hold settings live in `persistent_config_s` (`config->`,
+`launch_rpm_hold_tables.txt`), not `engine_configuration_s`. A tune that
+predates them reads zeros; `applyDefaultsOrFixAfterBurn()` then writes the
+numeric defaults (max cut 90 %, margin 300 rpm, P 25, I 400) on the first burn.
+The enable bits and patterns stay off and Random. With the Random pattern a hold
+reacts to noise in the skip sequence; Even or Even rotating suit a hold.
 
 Separately, `LimpManager` requests `ClearReason::LaunchCut` for fuel and/or spark
 when the corresponding cut is enabled, `isLaunchCondition` is true, and
@@ -227,32 +264,6 @@ options are off:
   through the ordinary correction path.
 
 See [fueling](fueling_system.md) and [protection](protection_system.md).
-
-### Closed-loop (PID) launch
-
-`launchPidEnabled` replaces the open-loop corrections with two PID loops that
-run while the launch gates hold and RPM is in the pre-launch window or above
-(`isLaunchPidActive`). Below the window, or when launch is off, both loops
-reset.
-
-- The retard loop (`launchRetardPid`) targets Launch RPM. Its output is degrees
-  removed from the base timing (`launchPidRetard`), clamped to the PID's
-  Min/Max. It enters through `getAdvanceCorrections()` as relative retard, so
-  "Absolute Timing at Launch" and Smooth Retard are skipped in this mode.
-- The cut loop (`launchCutPid`) targets Launch RPM + `launchPidCutRpmOffset`,
-  so retard acts first and ignition cut only adds when RPM still overshoots.
-  Its output (`launchPidCutPercent`) becomes the hard limiter's launch skip
-  ratio, and only when Ignition Cut is enabled. The RPM-interpolated initial and
-  final cut percentages are ignored.
-- The full cut moves from Launch RPM to Launch RPM +
-  `launchPidHardCutRpmOffset` (`retardThresholdRpm`); zero disables it. It still
-  follows the Ignition Cut and Fuel Cut settings.
-
-Both loops use conditional integration, so the integrators never wind up past
-the output limits. `Pid::getOutput` computes `target - input`, so the code
-passes engine RPM as the target and the RPM goal as the input to get a positive
-output on overshoot. The loops run in the fast callback with a measured dTime
-(nominal 5 ms on the first update).
 
 ## Sharing an input with flat shift
 
@@ -382,8 +393,7 @@ Review a log in this order:
 | Ignition ramp and target aggregation | [ignition_state.cpp](../../firmware/controllers/algo/ignition/ignition_state.cpp), [engine2.cpp](../../firmware/controllers/algo/engine2.cpp); [timing tests](../../unit_tests/tests/launch/test_ignition_angle_advance.cpp), [skip-ratio tests](../../unit_tests/tests/launch/test_spark_skip_ratio.cpp), [target aggregation tests](../../unit_tests/tests/launch/test_launch_target_skip_ratio.cpp). |
 | Full cut and event skipping | [limp_manager.cpp](../../firmware/controllers/limp_manager.cpp), [spark_logic.cpp](../../firmware/controllers/engine_cycle/spark_logic.cpp); `LaunchControl.hardSkip` covers the hard limiter's skip behavior. |
 | Fuel coefficient and learning inhibition | [fuel_math.cpp](../../firmware/controllers/algo/fuel_math.cpp), [closed_loop_fuel.cpp](../../firmware/controllers/math/closed_loop_fuel.cpp), [long_term_fuel_trim.cpp](../../firmware/controllers/long_term_fuel_trim.cpp); `ClosedLoopFuel.pausedDuringTwoStepLaunch` in [test_stft.cpp](../../unit_tests/tests/test_stft.cpp), `LTFT.pausedDuringTwoStepLaunch` in [test_long_term_fuel_trim.cpp](../../unit_tests/tests/controllers/test_long_term_fuel_trim.cpp). |
-| Spark cut pattern | `SoftSparkLimiter::patternSkip()` in [launch_control.cpp](../../firmware/controllers/algo/launch_control.cpp); [test_spark_cut_pattern.cpp](../../unit_tests/tests/launch/test_spark_cut_pattern.cpp) (`SparkCutPattern.*`). |
-| Closed-loop (PID) launch | [launch_control.cpp](../../firmware/controllers/algo/launch_control.cpp) `updatePid()`, [settings](../../firmware/controllers/algo/launch_control_pid_engineConfiguration.txt); [test_launch_pid.cpp](../../unit_tests/tests/launch/test_launch_pid.cpp) (`LaunchPid.*`). |
+| Closed-loop RPM hold and cut patterns | [launch_rpm_hold.cpp](../../firmware/controllers/algo/launch_rpm_hold.cpp), [launch_control.cpp](../../firmware/controllers/algo/launch_control.cpp), [rolling_launch.cpp](../../firmware/controllers/modules/rolling_launch/rolling_launch.cpp), [settings](../../firmware/controllers/algo/launch_rpm_hold_tables.txt); [test_launch_rpm_hold.cpp](../../unit_tests/tests/launch/test_launch_rpm_hold.cpp) (`LaunchRpmHoldController.*`, `LaunchRpmHold.*`, `LaunchCutPattern.*`, `RollingLaunchRpmHold.*`). |
 | Lua trigger and reset behavior | [lua_hooks.cpp](../../firmware/controllers/lua/lua_hooks.cpp), [engine.cpp](../../firmware/controllers/algo/engine.cpp). |
 
 From `unit_tests/`, a focused source build and test selection is:
@@ -431,6 +441,14 @@ releases the hold with normal timing ramp-out, unless the hardware switch still
 requests activation. Repeated resets do not restart the ramp. Tests
 `RollingLaunch.LuaResetReleasesHoldAndRampsOutTiming` and
 `RollingLaunch.LuaResetPreservesHardwareRequest` cover both paths.
+
+With `rollingLaunchRpmHoldEnabled`, the slow callback still arms and captures,
+but `RollingLaunchControl::onFastCallback()` sets the skip ratio from the shared
+[RPM hold controller](#closed-loop-rpm-hold) at 200 Hz: target is the captured
+hold target, no feed-forward, full cut above target + margin, gains shared with
+standing launch. Module fast callbacks run after `EngineState::updateSparkSkip()`,
+so the ratio reaches the limiter one fast loop (5 ms) later. Release resets the
+controller; `rollingLaunchRpmHoldIntegral` reports the integral.
 
 `isRollingLaunchActive` reports the raw request and `isRollingLaunchArmed`
 reports the hold. `unit_tests/tests/test_rolling_launch.cpp` covers the fork's

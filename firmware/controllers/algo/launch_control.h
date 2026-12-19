@@ -8,7 +8,7 @@
 #pragma once
 
 #include "launch_control_state_generated.h"
-#include "efi_pid.h"
+#include "launch_rpm_hold.h"
 #include <rusefi/timer.h>
 
 void initLaunchControl();
@@ -39,24 +39,25 @@ public:
 	bool ownsSharedTrigger() const;
 
 	float getSparkSkipRatio() const { return sparkSkipRatio; }
-	// [tag:launch_pid] Relative timing retard (deg) requested by the launch retard PID, 0 when inactive
-	float getPidTimingRetard() const;
+	// [tag:launch_cut_pattern] Launch is cutting ignition (open-loop ramp or RPM hold), so its pattern applies
+	bool isIgnitionCutActive() const;
+	// The open-loop initial-to-final cut ramp; also the hold's feed-forward
+	float calculateOpenLoopRampRatio(float rpm) const;
 
 private:
 	bool isLaunchRpmRetardCondition() const;
-	void updatePid(float rpm);
-	void resetPid();
-
-	Pid m_retardPid;
-	Pid m_cutPid;
-	Timer m_pidTimer;
-	bool m_pidWasActive = false;
 
 	float calculateSparkSkipRatio(float rpm) const;
-
+	bool isRpmHoldWanted() const;
 
 	float sparkSkipRatio = 0.0f;
+	LaunchRpmHoldController m_hold;
+	Timer m_holdTimer;
+	bool m_holdWasActive = false;
 };
+
+// [tag:launch_rpm_hold] Gains shared by launch and rolling launch
+LaunchRpmHoldController::Params getLaunchRpmHoldParams();
 
 /**
  * See also SoftLimiterSandbox.java
@@ -75,20 +76,23 @@ public:
 	[[nodiscard]] float getTargetSkipRatio() const { return targetSkipRatio; }
 
 	/**
-	 * @param firingIndex position of this spark in the firing order (0 = first cylinder to fire),
-	 *                    used by the Rolling and Paired patterns [tag:spark_cut_pattern]
+	 * [tag:launch_cut_pattern] Pattern for the next sparks; the soft limiter ignores it and stays Random.
 	 */
-	bool shouldSkip(size_t firingIndex = 0);
+	void setPattern(launchCutPattern_e pattern);
+	[[nodiscard]] launchCutPattern_e getPattern() const { return pattern; }
+	/**
+	 * @param firingSlot firing-order position of this spark, used by Even rotating
+	 */
+	bool shouldSkip(size_t firingSlot = 0);
+	// Even rotating moves a skip on once a cylinder has this many more skips than the least-skipped one
+	static constexpr uint16_t rotationImbalanceLimit = 8;
 private:
-	bool patternSkip(size_t firingIndex);
-	void startCycle(size_t cylinders);
+	bool evenSkip(size_t firingSlot);
 
     const bool allowHardCut;
 	bool wasJustSkipped = false;
 	float targetSkipRatio = 0;
-	// Rolling / Paired state: sparks to skip in the current engine cycle, as bits by firing index
-	uint32_t cutMask = 0;
-	size_t rotation = 0;
-	float cycleAccumulator = 0;
-	int lastFiringIndex = -1;
+	launchCutPattern_e pattern = LCP_RANDOM;
+	float evenAccumulator = 0;
+	uint16_t slotSkips[MAX_CYLINDER_COUNT] = {};
 };

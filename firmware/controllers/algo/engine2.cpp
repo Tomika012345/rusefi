@@ -30,6 +30,10 @@ EngineState::EngineState() {
 void EngineState::updateSparkSkip() {
 #if EFI_LAUNCH_CONTROL
 		engine->softSparkLimiter.updateTargetSkipRatio(luaSoftSparkSkip, tractionControlSparkSkip);
+		auto& rollingLaunch = engine->module<RollingLaunchControl>().unmock();
+		const auto limp = getLimpManager();
+		revLimitSoftCut = limp->getRevLimitSoftCutRatio() * 100;
+		revLimitSoftCutIntegral = limp->getRevLimitSoftCutIntegral() * 100;
 		engine->hardSparkLimiter.updateTargetSkipRatio(
 			luaHardSparkSkip,
 			tractionControlSparkSkip,
@@ -38,8 +42,19 @@ void EngineState::updateSparkSkip() {
 			 * https://github.com/rusefi/rusefi/issues/6566#issuecomment-2153149902).
 			 */
 			engine->launchController.getSparkSkipRatio() + engine->shiftTorqueReductionController.getSparkSkipRatio()
-				+ engine->module<RollingLaunchControl>().unmock().getSparkSkipRatio()
+				+ rollingLaunch.getSparkSkipRatio()
+				// [tag:rev_limit_soft_cut]
+				+ limp->getRevLimitSoftCutRatio()
 		);
+		// [tag:launch_cut_pattern] launch (or an armed rolling launch) wins over the rev limiter; otherwise Random.
+		// The hard limiter sums all requests, so traction control and Lua share the pattern while one is active.
+		launchCutPattern_e pattern = LCP_RANDOM;
+		if (engine->launchController.isIgnitionCutActive() || rollingLaunch.isRollingLaunchArmed) {
+			pattern = config->launchCutPattern;
+		} else if (limp->isRevLimitSoftCutActive()) {
+			pattern = config->revLimitCutPattern;
+		}
+		engine->hardSparkLimiter.setPattern(pattern);
 #endif // EFI_LAUNCH_CONTROL
 }
 

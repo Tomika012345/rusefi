@@ -35,6 +35,9 @@ void RollingLaunchControl::reset() {
 	rollingLaunchTargetRpm = 0;
 	m_prevArmed = false;
 	m_rampStartRetard = 0;
+	m_hold.reset();
+	m_holdWasActive = false;
+	rollingLaunchRpmHoldIntegral = 0;
 }
 
 void RollingLaunchControl::onEngineStop() {
@@ -93,7 +96,10 @@ void RollingLaunchControl::onSlowCallback() {
 
 		// Soft spark cut ramps in across [capturedRpm, targetRpm] so the ceiling is approached,
 		// not slammed. A collapsed window cuts at the capped target even if capture was above it.
-		if (rollingLaunchTargetRpm > capturedRpm) {
+		// With the closed-loop hold, onFastCallback() owns the ratio instead.
+		if (config->rollingLaunchRpmHoldEnabled) {
+			// set by onFastCallback()
+		} else if (rollingLaunchTargetRpm > capturedRpm) {
 			rollingLaunchSparkSkipRatio = interpolateClamped(capturedRpm, 0.0f, rollingLaunchTargetRpm, 1.0f, rpm);
 		} else {
 			rollingLaunchSparkSkipRatio = (rpm >= rollingLaunchTargetRpm) ? 1.0f : 0.0f;
@@ -127,6 +133,38 @@ void RollingLaunchControl::onSlowCallback() {
 
 	isRollingLaunchArmed = armed;
 	m_prevArmed = armed;
+}
+
+bool RollingLaunchControl::isRpmHoldActive() const {
+	return engineConfiguration->rollingLaunchEnabled && config->rollingLaunchRpmHoldEnabled && isRollingLaunchArmed;
+}
+
+/**
+ * [tag:launch_rpm_hold] Target: the captured hold target (captured RPM + window, capped). No feed-forward.
+ * Module fast callbacks run after EngineState::updateSparkSkip(), so this ratio reaches the limiter
+ * one fast loop later.
+ */
+void RollingLaunchControl::onFastCallback() {
+	if (!isRpmHoldActive()) {
+		if (m_holdWasActive) {
+			m_hold.reset();
+			rollingLaunchRpmHoldIntegral = 0;
+		}
+		m_holdWasActive = false;
+		return;
+	}
+	const efitick_t nowNt = getTimeNowNt();
+	float dt = 0;
+	if (m_holdWasActive) {
+		dt = m_holdTimer.getElapsedSecondsAndReset(nowNt);
+	} else {
+		m_holdTimer.reset(nowNt);
+		m_hold.reset();
+	}
+	m_holdWasActive = true;
+	rollingLaunchSparkSkipRatio = m_hold.update(Sensor::getOrZero(SensorType::Rpm), rollingLaunchTargetRpm, 0,
+		getLaunchRpmHoldParams(), dt);
+	rollingLaunchRpmHoldIntegral = m_hold.getIntegral() * 100;
 }
 
 float RollingLaunchControl::getSparkSkipRatio() const {

@@ -143,8 +143,7 @@ angle_t getRunningAdvance(float rpm, float engineLoad) {
 #endif
 
 #if EFI_LAUNCH_CONTROL
-	// [tag:launch_pid] closed-loop launch applies its retard through getAdvanceCorrections()
-	if (engineConfiguration->launchControlEnabled && engineConfiguration->enableLaunchRetard && !engineConfiguration->launchPidEnabled) {
+	if (engineConfiguration->launchControlEnabled && engineConfiguration->enableLaunchRetard) {
 		const float launchAngle = engineConfiguration->launchTimingRetard;
 		if (engine->launchController.isPreLaunchCondition) {
 			const int launchRpm = engineConfiguration->launchRpm;
@@ -228,7 +227,6 @@ angle_t getAdvanceCorrections(float engineLoad) {
 		- engine->module<BurstKnock>().unmock().getTimingRetard()
 #if EFI_LAUNCH_CONTROL
 		- engine->module<RollingLaunchControl>().unmock().getTimingRetard()
-		- engine->launchController.getPidTimingRetard()
 #endif
 		;
 }

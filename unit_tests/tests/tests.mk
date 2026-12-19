@@ -109,8 +109,7 @@ TESTS_SRC_CPP = \
 	tests/launch/test_ignition_angle_advance.cpp \
 	tests/launch/test_spark_skip_ratio.cpp \
 	tests/launch/test_launch_rpm_threshold.cpp \
-	tests/launch/test_launch_pid.cpp \
-	tests/launch/test_spark_cut_pattern.cpp \
+	tests/launch/test_launch_rpm_hold.cpp \
 	tests/shift_torque_reduction/flat_shift_condition_test_base.cpp \
 	tests/shift_torque_reduction/shift_torque_reduction_switch_params.cpp \
 	tests/shift_torque_reduction/shift_torque_reduction_switch_test_base.cpp \
@@ -239,6 +238,7 @@ TESTS_SRC_CPP = \
 	tests/test_gpio.cpp \
 	tests/test_digital_input_exti.cpp \
 	tests/test_limp.cpp \
+	tests/test_rev_limit_soft_cut.cpp \
 	tests/test_tcu.cpp \
 	tests/test_hellen_board_id.cpp \
 	tests/test_board_id.cpp \

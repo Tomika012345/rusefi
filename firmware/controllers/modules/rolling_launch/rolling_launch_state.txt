@@ -13,5 +13,6 @@ struct_no_prefix rolling_launch_state_s
 	float rollingLaunchSparkSkipRatio;spark skip ratio
 	float rollingLaunchTimingRetardOut;timing retard
 	float rollingLaunchRampElapsed;ramp elapsed
+	float rollingLaunchRpmHoldIntegral;RPM hold integral;"%", 1, 0, -100, 100, 1
 
 end_struct

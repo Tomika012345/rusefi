@@ -180,6 +180,27 @@ demonstrate the arithmetic rather than prescribe a tune. Assume no other cuts.
 The multiplier column describes calculated running fuel. With fuel cut active,
 the limiter still prevents new injection scheduling.
 
+## Closed-loop soft ignition cut
+
+`LimpManager::updateRevLimitSoftCut()` runs in `updateState()` right after
+`updateRevLimit()`, so it follows the constant or coolant-based limit. It needs
+`revLimitSoftCutEnabled` and Cut spark on RPM limit. It holds RPM at
+`limit - revLimitHoldBelow` with the shared
+[RPM hold controller](launch_control.md#closed-loop-rpm-hold). The feed-forward
+ramps from `revLimitInitialCut` to `revLimitFinalCut` across
+`revLimitSoftCutWindow` below the hold point, and the controller margin is
+`revLimitHoldBelow`, so the soft cut reaches 100 % at the limit. Below the window
+the cut is zero and the controller resets.
+
+`EngineState::updateSparkSkip()` adds the ratio to the hard spark limiter and
+selects `revLimitCutPattern` while it is active, unless launch or rolling launch
+is cutting (their pattern wins). The hysteresis spark and fuel cut stays exactly
+at the configured limit, so the limit remains the absolute ceiling. Like other
+`LimpManager` fast-callback state, the ratio reaches the limiter one fast loop
+later. Settings live in `persistent_config_s` (`rev_limit_soft_cut_tables.txt`);
+older tunes get the numeric defaults on the first burn. Live data:
+`revLimitSoftCut`, `revLimitSoftCutIntegral` (%).
+
 ## Electronic throttle RPM limiting
 
 For a controller configured as `DC_Throttle1` or `DC_Throttle2`, the normal
@@ -354,6 +375,7 @@ When behavior differs from the expected limit:
 | Output scheduling and cut diagnostics | [main_trigger_callback.cpp](../../firmware/controllers/engine_cycle/main_trigger_callback.cpp), [spark_logic.cpp](../../firmware/controllers/engine_cycle/spark_logic.cpp), [output_channels.txt](../../firmware/console/binary/output_channels.txt), [verbose CAN](../../firmware/controllers/can/can_verbose.cpp). |
 | Learning gates | [closed_loop_fuel.cpp](../../firmware/controllers/math/closed_loop_fuel.cpp), [long_term_fuel_trim.cpp](../../firmware/controllers/long_term_fuel_trim.cpp). |
 | Main RPM regression tests | [test_limp.cpp](../../unit_tests/tests/test_limp.cpp): `limp.revLimit`, `limp.revLimitCltBased`, `limp.revHardLimitHyst`, `limp.revSoftLimit`. |
+| Closed-loop soft ignition cut | [limp_manager.cpp](../../firmware/controllers/limp_manager.cpp) `updateRevLimitSoftCut()`; [test_rev_limit_soft_cut.cpp](../../unit_tests/tests/test_rev_limit_soft_cut.cpp) (`RevLimitSoftCut.*`). |
 | Fault/protection tests | Same file: `limp.testFatalError`, `limp.etbCutWarning`, shared-warning and other protection cases. |
 | ETB target and generic hysteresis | [test_etb.cpp](../../unit_tests/tests/actuators/test_etb.cpp): `etb.setpointRevLimit`; [test_deadband.cpp](../../unit_tests/tests/test_deadband.cpp): `Hysteresis.basic`. |
 

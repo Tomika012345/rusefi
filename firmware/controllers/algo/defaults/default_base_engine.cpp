@@ -129,8 +129,40 @@ void setDynoDefaults() {
     config->dynoCarFrontalAreaM2 = 1.85f;
  }
 
+// [tag:launch_rpm_hold] numeric defaults; the enable bits and patterns stay off / Random
+void setLaunchRpmHoldDefaults() {
+  config->launchRpmHoldMaxCut = 90;
+  config->launchRpmHoldHardCutMargin = 300;
+  config->launchRpmHoldP = 25;
+  config->launchRpmHoldI = 400;
+}
+
+// [tag:rev_limit_soft_cut]
+void setRevLimitSoftCutDefaults() {
+  config->revLimitHoldBelow = 100;
+  config->revLimitSoftCutWindow = 300;
+  config->revLimitInitialCut = 10;
+  config->revLimitFinalCut = 40;
+  config->revLimitHoldMaxCut = 90;
+  config->revLimitHoldP = 25;
+  config->revLimitHoldI = 400;
+}
+
 bool applyDefaultsOrFixAfterBurn(const engine_configuration_s* previousConfiguration) {
   bool changed = false;
+
+  // Tunes that predate the closed-loop holds read all zeros there: give them the numeric defaults
+  if (config->launchRpmHoldMaxCut == 0 && config->launchRpmHoldHardCutMargin == 0
+      && config->launchRpmHoldP == 0 && config->launchRpmHoldI == 0) {
+    setLaunchRpmHoldDefaults();
+    changed = true;
+  }
+  if (config->revLimitHoldBelow == 0 && config->revLimitSoftCutWindow == 0 && config->revLimitInitialCut == 0
+      && config->revLimitFinalCut == 0 && config->revLimitHoldMaxCut == 0 && config->revLimitHoldP == 0
+      && config->revLimitHoldI == 0) {
+    setRevLimitSoftCutDefaults();
+    changed = true;
+  }
 
 #if !KNOCK_SPECTROGRAM
   // Tunes can carry this optional display setting from a spectrogram-capable build.
@@ -335,6 +367,8 @@ bool applyDefaultsOrFixAfterBurn(const engine_configuration_s* previousConfigura
 }
 
 void setDefaultBaseEngine() {
+  setLaunchRpmHoldDefaults();
+  setRevLimitSoftCutDefaults();
 	// Base Engine Settings
 	engineConfiguration->displacement = 2;
 	engineConfiguration->knockDetectionUseDoubleFrequency = true;

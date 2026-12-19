@@ -1,0 +1,12 @@
+! [tag:launch_rpm_hold] Closed-loop RPM hold for launch and rolling launch; part of persistent_config_s.
+! Zero values in an older tune are replaced by defaults on the first burn, see applyDefaultsOrFixAfterBurn().
+! [tag:launch_cut_pattern] Match launchCutPattern_e in rusefi_enums.h.
+#define launchCutPattern_e_enum "Random", "Even", "Even rotating", "INVALID"
+custom launchCutPattern_e 1 bits, U08, @OFFSET@, [0:1], @@launchCutPattern_e_enum@@
+bit launchRpmHoldEnabled,"enabled","disabled";Launch: replace the 100% ignition cut at Launch RPM with a closed-loop cut that holds Launch RPM. Needs Ignition Cut. The full spark and fuel cut moves to Launch RPM + Full cut margin.
+bit rollingLaunchRpmHoldEnabled,"enabled","disabled";Rolling launch: hold the captured target RPM with the closed-loop cut instead of the open-loop ramp. Full cut above target + Full cut margin.
+launchCutPattern_e launchCutPattern;Which sparks launch and rolling launch skip. Random: independent draw per spark. Even: evenly spaced skips. Even rotating: evenly spaced, moved on when one cylinder has 8 more skips than the least-skipped one. Use Even or Even rotating with a closed-loop hold.
+uint8_t launchRpmHoldMaxCut;Largest closed-loop ignition cut below the full cut.;"%", 1, 0, 0, 100, 0
+uint16_t launchRpmHoldHardCutMargin;Full spark and fuel cut above the hold target by this much.;"rpm", 1, 0, 0, 3000, 0
+uint16_t launchRpmHoldP;Proportional gain: cut % per 100 rpm above target.;"% per 100 rpm", 1, 0, 0, 1000, 0
+uint16_t launchRpmHoldI;Integral gain: cut % per second per 100 rpm above target.;"% per s per 100 rpm", 1, 0, 0, 10000, 0

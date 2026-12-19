@@ -1,0 +1,11 @@
+! [tag:rev_limit_soft_cut] Closed-loop soft ignition cut below the RPM limit; part of persistent_config_s.
+! Zero values in an older tune are replaced by defaults on the first burn, see applyDefaultsOrFixAfterBurn().
+bit revLimitSoftCutEnabled,"enabled","disabled";Hold RPM just below the RPM limit with a closed-loop partial ignition cut. Needs Cut spark on RPM limit. The hysteresis cut at the limit stays the absolute ceiling.
+launchCutPattern_e revLimitCutPattern;Which sparks the soft cut skips. Launch and rolling launch use their own pattern while they cut.
+uint16_t revLimitHoldBelow;Hold target: RPM limit minus this.;"rpm", 1, 0, 0, 2000, 0
+uint16_t revLimitSoftCutWindow;The soft cut starts this far below the hold target, and the feed-forward ramps across it.;"rpm", 1, 0, 0, 3000, 0
+uint8_t revLimitInitialCut;Feed-forward cut at the start of the window.;"%", 1, 0, 0, 100, 0
+uint8_t revLimitFinalCut;Feed-forward cut at the hold target.;"%", 1, 0, 0, 100, 0
+uint8_t revLimitHoldMaxCut;Largest soft cut.;"%", 1, 0, 0, 100, 0
+uint16_t revLimitHoldP;Proportional gain: cut % per 100 rpm above target.;"% per 100 rpm", 1, 0, 0, 1000, 0
+uint16_t revLimitHoldI;Integral gain: cut % per second per 100 rpm above target.;"% per s per 100 rpm", 1, 0, 0, 10000, 0

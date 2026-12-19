@@ -645,13 +645,13 @@ typedef enum __attribute__ ((__packed__)) {
 } torqueReductionActivationMode_e;
 
 /**
- * [tag:spark_cut_pattern] Which sparks the soft/hard spark limiters skip for a requested cut ratio.
+ * [tag:launch_cut_pattern] Which sparks the hard spark limiter skips; match launchCutPattern_e_enum.
  */
 typedef enum __attribute__ ((__packed__)) {
-	SCP_RANDOM = 0,
-	SCP_ROLLING = 1,
-	SCP_PAIRED = 2,
-} sparkCutPattern_e;
+	LCP_RANDOM = 0,
+	LCP_EVEN = 1,
+	LCP_EVEN_ROTATING = 2,
+} launchCutPattern_e;
 
 typedef enum __attribute__ ((__packed__)) {
 	DIGITAL_SWITCH_INPUT = 0,
