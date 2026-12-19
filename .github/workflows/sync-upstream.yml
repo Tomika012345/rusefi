@@ -1,0 +1,43 @@
+name: Sync upstream
+
+on:
+  schedule:
+    - cron: '17 3 * * *'   # daily, 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+      SELF: .github/workflows/sync-upstream.yml
+    steps:
+      - name: Disable upstream workflows
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows" \
+            --jq '.workflows[] | select(.state=="active") | select(.path != env.SELF) | .id' |
+          while read -r id; do
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$id/disable" || true
+          done
+
+      - name: Sync master with rusefi/rusefi
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/merge-upstream" -f branch=master
+
+      - name: Disable newly added workflows and cancel runs started by the sync
+        run: |
+          sleep 20
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows" \
+            --jq '.workflows[] | select(.state=="active") | select(.path != env.SELF) | .id' |
+          while read -r id; do
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$id/disable" || true
+          done
+          for s in queued in_progress waiting requested pending; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs?status=$s&per_page=100" \
+              --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | .id" |
+            while read -r run; do
+              gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run/cancel" || true
+            done
+          done
