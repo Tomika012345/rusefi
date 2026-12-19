@@ -150,6 +150,7 @@ void LaunchControlBase::update() {
 		isLaunchLatched = false;
 		activateSwitchCondition = false;
 		sparkSkipRatio = 0;
+		resetPid();
 		return;
 	}
 
@@ -158,10 +159,77 @@ void LaunchControlBase::update() {
 	isLaunchCondition = (launchCondition == LaunchCondition::Launch);
 	isPreLaunchCondition = (launchCondition == LaunchCondition::PreLaunch);
 
+	if (engineConfiguration->launchPidEnabled) {
+		// [tag:launch_pid] in closed-loop mode the hard cut is only a safety net above the PID targets
+		retardThresholdRpm = engineConfiguration->launchPidHardCutRpmOffset > 0
+			? engineConfiguration->launchRpm + engineConfiguration->launchPidHardCutRpmOffset
+			: INT32_MAX;
+		updatePid(rpm);
+		sparkSkipRatio = engineConfiguration->launchSparkCutEnable ? launchPidCutPercent / 100.0f : 0;
+		return;
+	}
+	resetPid();
+
 	//and still recalculate in case user changed the values
 	retardThresholdRpm = engineConfiguration->launchRpm;
 
 	sparkSkipRatio = calculateSparkSkipRatio(rpm);
+}
+
+void LaunchControlBase::resetPid() {
+	if (m_pidWasActive) {
+		m_retardPid.reset();
+		m_cutPid.reset();
+	}
+	m_pidWasActive = false;
+	isLaunchPidActive = false;
+	launchPidRetard = 0;
+	launchPidCutPercent = 0;
+}
+
+/**
+ * [tag:launch_pid] Closed-loop launch: retard first, then cut.
+ * Both loops run while the launch switch/speed/TPS gates hold and RPM is inside the launch window.
+ * The retard loop targets Launch RPM; the cut loop targets Launch RPM + launchPidCutRpmOffset,
+ * so ignition cut is only added when timing retard alone cannot hold the engine speed.
+ */
+void LaunchControlBase::updatePid(float rpm) {
+	if (!(isLaunchCondition || isPreLaunchCondition)) {
+		resetPid();
+		return;
+	}
+
+	const efitick_t nowNt = getTimeNowNt();
+	if (!m_pidWasActive) {
+		m_retardPid.initPidClass(&engineConfiguration->launchRetardPid);
+		m_cutPid.initPidClass(&engineConfiguration->launchCutPid);
+		m_retardPid.conditionalIntegration = true;
+		m_cutPid.conditionalIntegration = true;
+		m_retardPid.reset();
+		m_cutPid.reset();
+		m_pidTimer.reset(nowNt);
+		m_pidWasActive = true;
+	}
+
+	// first call after activation uses the nominal fast callback period
+	float dTime = m_pidTimer.getElapsedSecondsAndReset(nowNt);
+	if (!(dTime > 0.0005f) || dTime > 0.1f) {
+		dTime = 0.005f;
+	}
+
+	const float retardTarget = engineConfiguration->launchRpm;
+	const float cutTarget = retardTarget + engineConfiguration->launchPidCutRpmOffset;
+
+	// Pid computes (target - input): pass RPM as 'target' so that overshoot gives a positive output
+	launchPidRetard = maxF(0, m_retardPid.getOutput(rpm, retardTarget, dTime));
+	launchPidCutPercent = clampF(0, m_cutPid.getOutput(rpm, cutTarget, dTime), 100);
+	isLaunchPidActive = true;
+}
+
+float LaunchControlBase::getPidTimingRetard() const {
+	return (engineConfiguration->launchControlEnabled && engineConfiguration->launchPidEnabled && isLaunchPidActive)
+		? launchPidRetard
+		: 0;
 }
 
 bool LaunchControlBase::isLaunchRpmRetardCondition() const {

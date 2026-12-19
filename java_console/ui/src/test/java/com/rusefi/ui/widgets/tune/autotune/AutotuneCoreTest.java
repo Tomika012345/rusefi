@@ -1,0 +1,317 @@
+package com.rusefi.ui.widgets.tune.autotune;
+
+import org.json.simple.JSONObject;
+import org.json.simple.parser.JSONParser;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class AutotuneCoreTest {
+    static final double[] RPM = {800, 1500, 2200, 3000, 3800, 4600, 5400, 6200};
+    static final double[] LOAD = {20, 30, 40, 50, 60, 70, 85, 100};
+
+    static final class Rig {
+        final VeLearner learner;
+        final AutotuneSession session;
+        final EngineSimulator sim;
+        final DelayTester tester;
+
+        Rig(AutotuneSettings st, double startVe, long seed) {
+            double[][] trueVe = EngineSimulator.naShape(RPM, LOAD);
+            learner = new VeLearner(RPM, LOAD, Grids.filled(LOAD.length, RPM.length, startVe), 0, 200, st);
+            sim = new EngineSimulator(RPM, LOAD, trueVe, seed);
+            Roles roles = Roles.auto(EngineSimulator.RPM, EngineSimulator.MAP, EngineSimulator.LAMBDA, null,
+                sim.step(0.001, (r, l) -> startVe, 1).keySet());
+            session = new AutotuneSession(roles, st, learner, s -> 1.0);
+            tester = new DelayTester(RPM, LOAD, st.delayTestCellCount);
+            session.setDelayTester(tester);
+            session.setRunning(true);
+        }
+
+        double ecuVe(double rpm, double load) {
+            double[][] v = learner.values();
+            for (int r = 0; r < v.length; r++) {
+                for (int c = 0; c < v[0].length; c++) {
+                    v[r][c] *= tester.multiplier(r, c);
+                }
+            }
+            return Grids.interpolate(RPM, LOAD, v, rpm, load);
+        }
+
+        void drive(double seconds) {
+            double end = sim.time() + seconds;
+            while (sim.time() < end) {
+                // the rig writes instantly: a step's change reaches the engine on this step
+                tester.markApplied(sim.time() + 0.02);
+                Map<String, Double> m = sim.step(0.02, this::ecuVe, 1.0);
+                session.process(new Sample(sim.time(), m, session.roles()));
+            }
+        }
+
+        double errorAt(int r, int c) {
+            return learner.value(r, c) / sim.trueVe(RPM[c], LOAD[r]) - 1;
+        }
+    }
+
+    @Test
+    void roughInConvergesOnTheSimulator() {
+        AutotuneSettings st = AutotuneSettings.of(AutotuneSettings.Preset.ROUGH_IN);
+        Rig rig = new Rig(st, 60, 1);
+        rig.drive(2 * (LOAD.length - 1) * (RPM.length * 4 + 1.5));
+        int checked = 0;
+        double worst = 0;
+        for (int r = 0; r < LOAD.length - 1; r++) {
+            for (int c = 0; c < RPM.length; c++) {
+                if (rig.learner.confidence(r, c) >= 0.6) {
+                    worst = Math.max(worst, Math.abs(rig.errorAt(r, c)));
+                    checked++;
+                }
+            }
+        }
+        StringBuilder map = new StringBuilder();
+        for (int r = LOAD.length - 1; r >= 0; r--) {
+            for (int c = 0; c < RPM.length; c++) {
+                map.append(String.format(java.util.Locale.ROOT, "%6.1f%s", rig.errorAt(r, c) * 100, rig.learner.confidence(r, c) >= 0.6 ? "*" : " "));
+            }
+            map.append('\n');
+        }
+        System.out.println(map);
+        assertTrue(checked >= 40, "learned cells: " + checked + "\n" + map);
+        assertTrue(worst < 0.05, "worst error " + worst + "\n" + map);
+        // the top row was never driven; it changed only through smoothing, within the 50 % limit
+        for (int c = 0; c < RPM.length; c++) {
+            assertTrue(Math.abs(rig.learner.value(LOAD.length - 1, c) / 60 - 1) <= 0.5 + 1e-9);
+        }
+    }
+
+    @Test
+    void safeFirstDriveOnlyAddsFuelAndStaysWithin15Percent() {
+        AutotuneSettings st = AutotuneSettings.of(AutotuneSettings.Preset.SAFE_FIRST_DRIVE);
+        Rig rig = new Rig(st, 75, 2);
+        rig.drive(200);
+        for (int r = 0; r < LOAD.length; r++) {
+            for (int c = 0; c < RPM.length; c++) {
+                double v = rig.learner.value(r, c);
+                assertTrue(v >= 75 - 1e-9, "never leaner");
+                assertTrue(v <= 75 * 1.15 + 1e-9, "within +15 %");
+            }
+        }
+    }
+
+    @Test
+    void lockedCellsNeverChangeAndDriftIsReported() {
+        AutotuneSettings st = AutotuneSettings.of(AutotuneSettings.Preset.REFINE);
+        st.autoLock = false;
+        VeLearner l = new VeLearner(RPM, LOAD, Grids.filled(LOAD.length, RPM.length, 70), 0, 200, st);
+        List<String> warnings = new ArrayList<>();
+        l.setListener(warnings::add);
+        l.setLocked(Collections.singletonList(new int[]{3, 3}), true);
+        double t = 0;
+        for (int visit = 0; visit < 3; visit++) {
+            for (int i = 0; i < 20; i++) {
+                l.learn(t += 0.05, 3, 3, 1.06, 1);
+            }
+            l.finishVisit();
+            assertEquals(70, l.value(3, 3));
+        }
+        assertEquals(VeLearner.Status.DRIFTING, l.status(3, 3));
+        assertEquals(1, warnings.size());
+    }
+
+    @Test
+    void singleOddVisitDoesNotTriggerDrift() {
+        AutotuneSettings st = AutotuneSettings.of(AutotuneSettings.Preset.REFINE);
+        VeLearner l = new VeLearner(RPM, LOAD, Grids.filled(LOAD.length, RPM.length, 70), 0, 200, st);
+        l.setLocked(Collections.singletonList(new int[]{2, 2}), true);
+        double t = 0;
+        double[] visits = {1.06, 1.06, 1.0, 1.06};
+        for (double f : visits) {
+            for (int i = 0; i < 20; i++) {
+                l.learn(t += 0.05, 2, 2, f, 1);
+            }
+            l.finishVisit();
+        }
+        assertNotEquals(VeLearner.Status.DRIFTING, l.status(2, 2));
+    }
+
+    @Test
+    void undoAndRevert() {
+        AutotuneSettings st = AutotuneSettings.of(AutotuneSettings.Preset.ROUGH_IN);
+        st.smoothRadiusCells = 0;
+        VeLearner l = new VeLearner(RPM, LOAD, Grids.filled(LOAD.length, RPM.length, 50), 0, 200, st);
+        double t = 0;
+        for (int i = 0; i < 400; i++) {
+            l.learn(t += 0.05, 4, 4, 1.2, 1);
+        }
+        assertTrue(l.value(4, 4) > 55);
+        double before = l.value(4, 4);
+        assertTrue(l.undoLast());
+        assertTrue(l.value(4, 4) < before);
+        l.undoSince(t, 60);
+        assertEquals(50, l.value(4, 4), 1e-9);
+
+        Map<int[], Double> hand = new HashMap<>();
+        hand.put(new int[]{1, 1}, 66.0);
+        l.setValues(t, "Set value", hand);
+        assertEquals(66, l.value(1, 1));
+        l.revertAll(t + 1);
+        assertEquals(50, l.value(1, 1));
+        assertTrue(l.undoLast());
+        assertEquals(66, l.value(1, 1));
+    }
+
+    @Test
+    void leanAlarmForcesRicherOnly() {
+        AutotuneSettings st = AutotuneSettings.of(AutotuneSettings.Preset.REFINE);
+        st.smoothRadiusCells = 0;
+        VeLearner l = new VeLearner(RPM, LOAD, Grids.filled(LOAD.length, RPM.length, 50), 0, 200, st);
+        l.checkLean(0, 90, 1.1, 1.0);
+        l.checkLean(1, 90, 1.1, 1.0);
+        assertTrue(l.isLeanAlarm());
+        double t = 1;
+        for (int i = 0; i < 400; i++) {
+            l.learn(t += 0.05, 2, 2, 0.9, 1);   // wants leaner
+        }
+        assertEquals(50, l.value(2, 2), 1e-9);
+    }
+
+    @Test
+    void fuelCutRecoveryWaitsForLambda() {
+        AutotuneSettings st = new AutotuneSettings();
+        Roles roles = Roles.auto("rpm", "map", "lambda", null, java.util.Arrays.asList("dfcoActive", "TPSValue", "coolant"));
+        ExclusionFilter f = new ExclusionFilter();
+        double t = 10;
+        assertNull(check(f, roles, st, t, 0, 1.0));
+        assertEquals(ExclusionFilter.Reason.FUEL_CUT, check(f, roles, st, t += 0.1, 1, 1.9));
+        assertEquals(ExclusionFilter.Reason.FUEL_CUT_RECOVERY, check(f, roles, st, t += 0.1, 0, 1.4));
+        assertEquals(ExclusionFilter.Reason.FUEL_CUT_RECOVERY, check(f, roles, st, t += 2, 0, 1.08));
+        // back within 5 %: allowed once the hold-off has passed
+        check(f, roles, st, t += 0.1, 0, 1.03);
+        assertNull(check(f, roles, st, t += 1, 0, 1.02));
+    }
+
+    private static ExclusionFilter.Reason check(ExclusionFilter f, Roles roles, AutotuneSettings st, double t, double dfco, double lambda) {
+        Map<String, Double> m = new HashMap<>();
+        m.put("rpm", 2500.0);
+        m.put("map", 50.0);
+        m.put("lambda", lambda);
+        m.put("dfcoActive", dfco);
+        m.put("TPSValue", 20.0);
+        m.put("coolant", 85.0);
+        Sample s = new Sample(t, m, roles);
+        s.setTarget(1.0);
+        return f.check(s, st, null);
+    }
+
+    @Test
+    void customFilterRequiresAndHolds() {
+        AutotuneSettings st = new AutotuneSettings();
+        st.customFilters.clear();
+        st.customFilters.add(CustomFilter.parse("clt > 60", CustomFilter.Mode.REQUIRE, 2));
+        Roles roles = Roles.auto("rpm", "map", "lambda", null, Collections.singletonList("coolant"));
+        ExclusionFilter f = new ExclusionFilter();
+        Map<String, Double> m = new HashMap<>();
+        m.put("rpm", 2500.0);
+        m.put("map", 50.0);
+        m.put("lambda", 1.0);
+        m.put("coolant", 50.0);
+        Sample cold = new Sample(10, m, roles);
+        cold.setTarget(1);
+        assertEquals(ExclusionFilter.Reason.CUSTOM, f.check(cold, st, null));
+        Map<String, Double> warm = new HashMap<>(m);
+        warm.put("coolant", 70.0);
+        Sample w1 = new Sample(11, warm, roles);
+        w1.setTarget(1);
+        assertEquals(ExclusionFilter.Reason.CUSTOM, f.check(w1, st, null), "hold time");
+        Sample w2 = new Sample(13, warm, roles);
+        w2.setTarget(1);
+        assertNull(f.check(w2, st, null));
+        assertThrows(IllegalArgumentException.class, () -> CustomFilter.parse("clt >", CustomFilter.Mode.BLOCK, 0));
+    }
+
+    @Test
+    void delayTestMeasuresTheSimulatorsDelay() {
+        AutotuneSettings st = AutotuneSettings.of(AutotuneSettings.Preset.REFINE);
+        st.tuneMode = AutotuneSettings.TuneMode.LAMBDA_DELAY;
+        st.testsPerCell = 2;
+        Rig rig = new Rig(st, 70, 3);
+        rig.sim.noise = 0.0005;
+        // make the ECU table match the engine so lambda sits at target
+        Map<int[], Double> exact = new HashMap<>();
+        for (int r = 0; r < LOAD.length; r++) {
+            for (int c = 0; c < RPM.length; c++) {
+                exact.put(new int[]{r, c}, rig.sim.trueVe(RPM[c], LOAD[r]));
+            }
+        }
+        rig.learner.setValues(0, "exact", exact);
+        rig.sim.setRoute(new double[][]{{3000, 50, 40, 30}, {2200, 40, 40, 25}});
+        rig.tester.chooseCells(0);
+        rig.tester.toggle(3, 3);
+        rig.tester.toggle(2, 2);
+        rig.drive(80);
+        DelayTester.Built built = rig.tester.build(st);
+        assertTrue(rig.tester.measuredCount() >= 2, "measured " + rig.tester.measuredCount() + ", rejected " + rig.tester.rejectedCount());
+        double expected = 0.04 + 9000 / (3000 * 50.0);
+        assertEquals(expected, built.deadTime[3][3], 0.015);
+        assertEquals(0.06, built.lag, 0.03);
+        // the step was always undone
+        assertFalse(rig.tester.hasOverride());
+    }
+
+    @Test
+    void autofillKeepsTunedCellsAndEstimatesTheRest() {
+        AutotuneSettings st = AutotuneSettings.of(AutotuneSettings.Preset.REFINE);
+        double[][] trueVe = EngineSimulator.naShape(RPM, LOAD);
+        VeLearner l = new VeLearner(RPM, LOAD, Grids.filled(LOAD.length, RPM.length, 60), 0, 200, st);
+        Map<int[], Double> tuned = new HashMap<>();
+        List<int[]> lock = new ArrayList<>();
+        for (int r = 1; r <= 5; r++) {
+            for (int c = 1; c <= 5; c++) {
+                tuned.put(new int[]{r, c}, trueVe[r][c]);
+                lock.add(new int[]{r, c});
+            }
+        }
+        l.setValues(0, "tuned", tuned);
+        l.setLocked(lock, true);
+        Autofill.Options o = new Autofill.Options();
+        o.peakTorqueRpm = 4500;
+        o.richHighLoadPercent = 0;
+        o.richOtherPercent = 0;
+        Autofill.Result res = new Autofill(l, st).run(o);
+        Autofill.accept(l, res, 1);
+        assertEquals(trueVe[3][3], l.value(3, 3), 1e-9);
+        assertTrue(Math.abs(l.value(3, 6) / trueVe[3][6] - 1) < 0.07, "next to the tuned area");
+        assertTrue(Double.isFinite(res.insideError));
+        assertEquals(VeLearner.Status.ESTIMATED, l.status(0, 7));
+    }
+
+    @Test
+    void settingsSurviveJson() throws Exception {
+        AutotuneSettings st = AutotuneSettings.of(AutotuneSettings.Preset.ROUGH_IN);
+        st.customFilters.add(CustomFilter.parse("rpm > 1500 && tps < 80", CustomFilter.Mode.BLOCK, 1.5));
+        st.holdOffSeconds.put(ExclusionFilter.Reason.SHIFT, 2.5);
+        String json = SettingsStore.toJson(st).toJSONString();
+        AutotuneSettings back = SettingsStore.fromJson((JSONObject) new JSONParser().parse(json));
+        assertEquals(AutotuneSettings.Correction.ABSOLUTE, back.correction);
+        assertEquals(50, back.maxTotalPercent);
+        assertEquals(2, back.customFilters.size());
+        assertEquals(2.5, back.holdOff(ExclusionFilter.Reason.SHIFT));
+    }
+
+    @Test
+    void historyReturnsInterpolatedPoints() {
+        LambdaDelay.History h = new LambdaDelay.History(10);
+        h.add(0, 1000, 30);
+        h.add(1, 2000, 50);
+        double[] p = h.at(0.5);
+        assertEquals(1500, p[0], 1e-9);
+        assertEquals(40, p[1], 1e-9);
+        assertNull(h.at(2));
+    }
+}

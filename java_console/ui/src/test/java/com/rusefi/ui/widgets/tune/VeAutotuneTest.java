@@ -53,7 +53,7 @@ class VeAutotuneTest {
     }
 
     @Test
-    void tabShowsActiveMapsAndBlocksFilteredFrames() throws Exception, IniParsingException {
+    void tabOpensTheActiveMapOfflineAndWaitsForAnEcu() throws Exception, IniParsingException {
         IniFileModel ini = model();
         SwingUtilities.invokeAndWait(() -> {
             UIContext context = new UIContext();
@@ -61,33 +61,14 @@ class VeAutotuneTest {
             context.setIniFileModelForOffline(ini);
             context.fireConfigImageChanged(image());
             VeAutotunePane pane = new VeAutotunePane(context);
-            pane.refresh();
-            assertEquals(2, pane.tables.getTabCount());
-            assertFalse(pane.collect.isEnabled());
-            Map<String, Double> frame = new HashMap<>();
-            frame.put("load", 30.0);
-            frame.put("targetLoad", 40.0);
-            frame.put("afr1", 1.1);
-            frame.put("ego1", 100.0);
-            frame.put("rpm", 10.0);
-            pane.showFrame(frame);
-            pane.collect.setSelected(true);
-            for (int i = 0; i < VeAutotune.MIN_SAMPLES; i++) {
-                pane.showFrame(frame);
-            }
-            assertEquals("Filtered", pane.status.getText());
-            pane.collect.setSelected(false);
-            assertFalse(pane.apply.isEnabled());
-            frame.put("rpm", 20.0);
-            pane.collect.setSelected(true);
-            for (int i = 0; i < VeAutotune.MIN_SAMPLES; i++) {
-                pane.showFrame(frame);
-            }
-            assertEquals("Collecting", pane.status.getText());
-            pane.collect.setSelected(false);
-            assertTrue(pane.apply.isEnabled());
-            pane.refresh();
-            assertFalse(pane.apply.isEnabled());
+            pane.tick();
+            assertNotNull(pane.session, "the first active VeAnalyze map opens");
+            assertEquals(2, pane.session.learner().cols);
+            assertEquals(80, pane.session.learner().value(0, 1));
+            assertFalse(pane.start.isEnabled(), "no learning without a live ECU");
+            assertTrue(pane.status.getText().startsWith("Offline"), pane.status.getText());
+            assertEquals("load", pane.session.roles().get(com.rusefi.ui.widgets.tune.autotune.Roles.Role.LOAD));
+            assertEquals("afr1", pane.session.roles().get(com.rusefi.ui.widgets.tune.autotune.Roles.Role.LAMBDA));
         });
     }
 

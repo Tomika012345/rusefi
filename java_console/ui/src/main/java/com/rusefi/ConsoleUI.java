@@ -920,6 +920,13 @@ console live data tab is broken #8402
                 return tuningHolder[0].applyEdit(edit);
             });
             pinoutPane.setTuneEditor(uiContext::applyTuneEdit);
+            uiContext.setTuneBurner(done -> {
+                if (deviceSessionManager.getState() == SessionState.FLASHING) {
+                    return false;
+                }
+                buildTuning.run();
+                return tuningHolder[0].burn(done);
+            });
 
             // Build eagerly if Tuning was the user's last-opened tab (shown immediately on startup).
             if (savedTab.is("Tuning", tuningIndex)) {

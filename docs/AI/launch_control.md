@@ -211,6 +211,32 @@ options are off:
 
 See [fueling](fueling_system.md) and [protection](protection_system.md).
 
+### Closed-loop (PID) launch
+
+`launchPidEnabled` replaces the open-loop corrections with two PID loops that
+run while the launch gates hold and RPM is in the pre-launch window or above
+(`isLaunchPidActive`). Below the window, or when launch is off, both loops
+reset.
+
+- The retard loop (`launchRetardPid`) targets Launch RPM. Its output is degrees
+  removed from the base timing (`launchPidRetard`), clamped to the PID's
+  Min/Max. It enters through `getAdvanceCorrections()` as relative retard, so
+  "Absolute Timing at Launch" and Smooth Retard are skipped in this mode.
+- The cut loop (`launchCutPid`) targets Launch RPM + `launchPidCutRpmOffset`,
+  so retard acts first and ignition cut only adds when RPM still overshoots.
+  Its output (`launchPidCutPercent`) becomes the hard limiter's launch skip
+  ratio, and only when Ignition Cut is enabled. The RPM-interpolated initial and
+  final cut percentages are ignored.
+- The full cut moves from Launch RPM to Launch RPM +
+  `launchPidHardCutRpmOffset` (`retardThresholdRpm`); zero disables it. It still
+  follows the Ignition Cut and Fuel Cut settings.
+
+Both loops use conditional integration, so the integrators never wind up past
+the output limits. `Pid::getOutput` computes `target - input`, so the code
+passes engine RPM as the target and the RPM goal as the input to get a positive
+output on overshoot. The loops run in the fast callback with a measured dTime
+(nominal 5 ms on the first update).
+
 ## Sharing an input with flat shift
 
 Launch and shift torque reduction share code infrastructure, but their trigger
@@ -339,6 +365,7 @@ Review a log in this order:
 | Ignition ramp and target aggregation | [ignition_state.cpp](../../firmware/controllers/algo/ignition/ignition_state.cpp), [engine2.cpp](../../firmware/controllers/algo/engine2.cpp); [timing tests](../../unit_tests/tests/launch/test_ignition_angle_advance.cpp), [skip-ratio tests](../../unit_tests/tests/launch/test_spark_skip_ratio.cpp), [target aggregation tests](../../unit_tests/tests/launch/test_launch_target_skip_ratio.cpp). |
 | Full cut and event skipping | [limp_manager.cpp](../../firmware/controllers/limp_manager.cpp), [spark_logic.cpp](../../firmware/controllers/engine_cycle/spark_logic.cpp); `LaunchControl.hardSkip` covers the hard limiter's skip behavior. |
 | Fuel coefficient and learning inhibition | [fuel_math.cpp](../../firmware/controllers/algo/fuel_math.cpp), [closed_loop_fuel.cpp](../../firmware/controllers/math/closed_loop_fuel.cpp), [long_term_fuel_trim.cpp](../../firmware/controllers/long_term_fuel_trim.cpp); `ClosedLoopFuel.pausedDuringTwoStepLaunch` in [test_stft.cpp](../../unit_tests/tests/test_stft.cpp), `LTFT.pausedDuringTwoStepLaunch` in [test_long_term_fuel_trim.cpp](../../unit_tests/tests/controllers/test_long_term_fuel_trim.cpp). |
+| Closed-loop (PID) launch | [launch_control.cpp](../../firmware/controllers/algo/launch_control.cpp) `updatePid()`, [settings](../../firmware/controllers/algo/launch_control_pid_engineConfiguration.txt); [test_launch_pid.cpp](../../unit_tests/tests/launch/test_launch_pid.cpp) (`LaunchPid.*`). |
 | Lua trigger and reset behavior | [lua_hooks.cpp](../../firmware/controllers/lua/lua_hooks.cpp), [engine.cpp](../../firmware/controllers/algo/engine.cpp). |
 
 From `unit_tests/`, a focused source build and test selection is:

@@ -18,5 +18,9 @@ struct_no_prefix launch_control_state_s
 	bit tpsCondition;tpsCondition
 	bit luaLaunchState
 	bit isLaunchLatched;isLaunchLatched
+	bit isLaunchPidActive;PID active
+
+	float launchPidRetard;PID timing retard;"deg", 1, 0, 0, 100, 1
+	float launchPidCutPercent;PID spark cut;"%", 1, 0, 0, 100, 1
 
 end_struct

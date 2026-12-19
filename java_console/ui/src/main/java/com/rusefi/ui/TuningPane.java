@@ -869,6 +869,15 @@ public class TuningPane {
      *
      * @return false when there is no tune to edit (not connected and no tune loaded)
      */
+    /** Burns the working tune like the toolbar's Burn button; false when that cannot run now. */
+    public boolean burn(Runnable onSuccess) {
+        if (toolbar.isReviewInProgress() || uiContext.getBinaryProtocol() == null) {
+            return false;
+        }
+        toolbar.burnToEcuAndThen(right, onSuccess);
+        return true;
+    }
+
     public boolean applyEdit(Consumer<ConfigurationImage> edit) {
         if (toolbar.isReviewInProgress() || !uiContext.getLinkManager().canEditRemoteTune()) {
             return false;

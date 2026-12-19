@@ -1,0 +1,118 @@
+package com.rusefi.ui.widgets.tune.autotune;
+
+import org.json.simple.JSONArray;
+import org.json.simple.JSONObject;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.Map;
+
+/**
+ * Copies and serialises the plain public fields of {@link AutotuneSettings}: numbers, booleans and enums.
+ * Unknown or invalid saved values are ignored, so older session files keep loading.
+ */
+final class SettingsStore {
+    private SettingsStore() {
+    }
+
+    static void copyFields(AutotuneSettings from, AutotuneSettings to) {
+        for (Field f : AutotuneSettings.class.getFields()) {
+            if (Modifier.isFinal(f.getModifiers()) || Modifier.isStatic(f.getModifiers())) {
+                continue;
+            }
+            try {
+                f.set(to, f.get(from));
+            } catch (IllegalAccessException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    static JSONObject toJson(AutotuneSettings s) {
+        JSONObject o = new JSONObject();
+        for (Field f : AutotuneSettings.class.getFields()) {
+            if (Modifier.isFinal(f.getModifiers()) || Modifier.isStatic(f.getModifiers())) {
+                continue;
+            }
+            try {
+                Object v = f.get(s);
+                o.put(f.getName(), v instanceof Enum ? ((Enum<?>) v).name() : v);
+            } catch (IllegalAccessException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        JSONObject hold = new JSONObject();
+        for (Map.Entry<ExclusionFilter.Reason, Double> e : s.holdOffSeconds.entrySet()) {
+            hold.put(e.getKey().name(), e.getValue());
+        }
+        o.put("holdOffSeconds", hold);
+        JSONArray custom = new JSONArray();
+        for (CustomFilter c : s.customFilters) {
+            JSONObject j = new JSONObject();
+            j.put("expression", c.expression);
+            j.put("mode", c.mode.name());
+            j.put("hold", c.holdSeconds);
+            j.put("enabled", c.enabled);
+            custom.add(j);
+        }
+        o.put("customFilters", custom);
+        return o;
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static AutotuneSettings fromJson(JSONObject o) {
+        AutotuneSettings s = new AutotuneSettings();
+        for (Field f : AutotuneSettings.class.getFields()) {
+            if (Modifier.isFinal(f.getModifiers()) || Modifier.isStatic(f.getModifiers()) || !o.containsKey(f.getName())) {
+                continue;
+            }
+            Object v = o.get(f.getName());
+            try {
+                Class<?> t = f.getType();
+                if (t == double.class && v instanceof Number) {
+                    f.setDouble(s, ((Number) v).doubleValue());
+                } else if (t == int.class && v instanceof Number) {
+                    f.setInt(s, ((Number) v).intValue());
+                } else if (t == boolean.class && v instanceof Boolean) {
+                    f.setBoolean(s, (Boolean) v);
+                } else if (t.isEnum() && v instanceof String) {
+                    f.set(s, Enum.valueOf((Class<Enum>) t, (String) v));
+                }
+            } catch (IllegalArgumentException | IllegalAccessException ignored) {
+                // keep the default for values an older or newer version wrote differently
+            }
+        }
+        Object hold = o.get("holdOffSeconds");
+        if (hold instanceof JSONObject) {
+            for (Object k : ((JSONObject) hold).keySet()) {
+                try {
+                    Object v = ((JSONObject) hold).get(k);
+                    if (v instanceof Number) {
+                        s.holdOffSeconds.put(ExclusionFilter.Reason.valueOf((String) k), ((Number) v).doubleValue());
+                    }
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+        }
+        Object custom = o.get("customFilters");
+        if (custom instanceof JSONArray) {
+            s.customFilters.clear();
+            for (Object item : (JSONArray) custom) {
+                if (!(item instanceof JSONObject)) {
+                    continue;
+                }
+                JSONObject j = (JSONObject) item;
+                try {
+                    CustomFilter c = CustomFilter.parse((String) j.get("expression"),
+                        CustomFilter.Mode.valueOf((String) j.get("mode")),
+                        j.get("hold") instanceof Number ? ((Number) j.get("hold")).doubleValue() : 0);
+                    c.enabled = !Boolean.FALSE.equals(j.get("enabled"));
+                    s.customFilters.add(c);
+                } catch (RuntimeException ignored) {
+                }
+            }
+        }
+        return s;
+    }
+}

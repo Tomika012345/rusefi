@@ -8,6 +8,8 @@
 #pragma once
 
 #include "launch_control_state_generated.h"
+#include "efi_pid.h"
+#include <rusefi/timer.h>
 
 void initLaunchControl();
 
@@ -37,9 +39,18 @@ public:
 	bool ownsSharedTrigger() const;
 
 	float getSparkSkipRatio() const { return sparkSkipRatio; }
+	// [tag:launch_pid] Relative timing retard (deg) requested by the launch retard PID, 0 when inactive
+	float getPidTimingRetard() const;
 
 private:
 	bool isLaunchRpmRetardCondition() const;
+	void updatePid(float rpm);
+	void resetPid();
+
+	Pid m_retardPid;
+	Pid m_cutPid;
+	Timer m_pidTimer;
+	bool m_pidWasActive = false;
 
 	float calculateSparkSkipRatio(float rpm) const;
 

@@ -297,6 +297,18 @@ public class UIContext {
         return tuneEditor.apply(edit);
     }
 
+    private Function<Runnable, Boolean> tuneBurner = done -> false;
+
+    /** Burns go through Tuning, so its unburned-changes tracking stays right. */
+    public void setTuneBurner(Function<Runnable, Boolean> tuneBurner) {
+        this.tuneBurner = tuneBurner;
+    }
+
+    /** On the EDT; false when there is nothing to burn to. {@code done} runs after a successful burn. */
+    public boolean burnTune(Runnable done) {
+        return tuneBurner.apply(done);
+    }
+
     public void addConfigImageListener(Consumer<ConfigurationImage> listener) {
         configImageListeners.add(listener);
     }
