@@ -299,8 +299,17 @@ void SoftSparkLimiter::updateTargetSkipRatio(
 
 static tinymt32_t tinymt;
 
-bool SoftSparkLimiter::shouldSkip()  {
-	if (targetSkipRatio == 0 || (!allowHardCut && wasJustSkipped)) {
+bool SoftSparkLimiter::shouldSkip(size_t firingIndex)  {
+	if (targetSkipRatio == 0) {
+		wasJustSkipped = false;
+		cycleAccumulator = 0;
+		lastFiringIndex = -1;
+		return false;
+	}
+	if (engineConfiguration->sparkCutPattern != SCP_RANDOM) {
+		return patternSkip(firingIndex);
+	}
+	if (!allowHardCut && wasJustSkipped) {
 		wasJustSkipped = false;
 		return false;
 	}
@@ -308,6 +317,54 @@ bool SoftSparkLimiter::shouldSkip()  {
 	float random = tinymt32_generate_float(&tinymt);
 	wasJustSkipped = random < (allowHardCut ? 1 : 2) * targetSkipRatio;
 	return wasJustSkipped;
+}
+
+/**
+ * [tag:spark_cut_pattern] A new engine cycle starts when the firing index does not move forward.
+ * The cuts of a cycle come from an accumulator, so a 30 % request averages 30 % over cycles instead of
+ * rounding per cycle; they are spread evenly over the cycle and the start rotates by one each cycle.
+ */
+bool SoftSparkLimiter::patternSkip(size_t firingIndex) {
+	size_t cylinders = engineConfiguration->cylindersCount;
+	if (cylinders < 1) {
+		cylinders = 1;
+	}
+	if (cylinders > 32) {
+		cylinders = 32;
+	}
+	firingIndex %= cylinders;
+	if (lastFiringIndex < 0 || static_cast<int>(firingIndex) <= lastFiringIndex) {
+		startCycle(cylinders);
+	}
+	lastFiringIndex = static_cast<int>(firingIndex);
+	wasJustSkipped = ((cutMask >> firingIndex) & 1u) != 0;
+	return wasJustSkipped;
+}
+
+void SoftSparkLimiter::startCycle(size_t cylinders) {
+	const bool paired = engineConfiguration->sparkCutPattern == SCP_PAIRED && cylinders >= 2 && cylinders % 2 == 0;
+	// Paired works on cylinder pairs 360 degrees apart: firing positions k and k + cylinders / 2
+	const size_t slots = paired ? cylinders / 2 : cylinders;
+	const float ratio = clampF(0, targetSkipRatio, 1);
+
+	cycleAccumulator += ratio * slots;
+	size_t cuts = static_cast<size_t>(cycleAccumulator);
+	if (cuts >= slots) {
+		cuts = slots;
+		cycleAccumulator = 0;
+	} else {
+		cycleAccumulator -= cuts;
+	}
+	rotation = (rotation + 1) % slots;
+
+	cutMask = 0;
+	for (size_t j = 0; j < cuts; j++) {
+		const size_t slot = (rotation + j * slots / cuts) % slots;
+		cutMask |= 1u << slot;
+		if (paired) {
+			cutMask |= 1u << (slot + slots);
+		}
+	}
 }
 
 void initLaunchControl() {

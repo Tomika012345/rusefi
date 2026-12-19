@@ -675,7 +675,8 @@ void onTriggerEventSparkLogic(float rpm, efitick_t edgeTimestamp, float currentP
 #endif // ROTATIONAL_IDLE_CONTROLLER
 
 #if EFI_LAUNCH_CONTROL
-            bool sparkLimited = engine->softSparkLimiter.shouldSkip() || engine->hardSparkLimiter.shouldSkip();
+            // i is the firing-order position [tag:spark_cut_pattern]
+            bool sparkLimited = engine->softSparkLimiter.shouldSkip(i) || engine->hardSparkLimiter.shouldSkip(i);
             engine->ignitionState.luaIgnitionSkip = sparkLimited;
 			if (sparkLimited) {
 				continue;

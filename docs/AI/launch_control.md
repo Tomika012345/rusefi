@@ -170,10 +170,27 @@ instance. Lua and the selected traction-control skip path can add requests;
 the sum is not clamped in `updateTargetSkipRatio()`.
 
 At each eligible ignition event, `spark_logic.cpp` uses the limiters to decide
-whether to skip scheduling that event. Hard skips use a pseudorandom comparison
-against the requested ratio, so a partial percentage is not a fixed repeating
-cylinder pattern. The `luaIgnitionSkip` output reports this combined per-event
-decision despite its Lua-specific name.
+whether to skip scheduling that event. It passes the event's firing-order
+position. `sparkCutPattern` selects how a partial ratio picks sparks, for both
+limiters and therefore for every requester (open-loop and PID launch, traction
+control, shift torque reduction, rolling launch, Lua):
+
+- **Random** (default): a pseudorandom comparison against the ratio per event,
+  so there is no fixed cylinder pattern. The soft limiter keeps its rule of
+  never skipping twice in a row.
+- **Rolling**: at the start of each engine cycle an accumulator turns the ratio
+  into a whole number of cuts (so 30 % on four cylinders averages 1.2 cuts per
+  cycle). The cuts are spread evenly over the cycle's firing positions, and the
+  starting position rotates by one each cycle, so every cylinder is cut equally
+  often.
+- **Paired**: the same, but per pair of firing positions `k` and `k + N/2`
+  (360° apart), both members cut together. Odd cylinder counts use Rolling.
+
+A cycle starts whenever the firing position does not move forward, so an event
+another limiter or check skipped first does not stall the pattern. The pattern
+limiters do not apply the soft limiter's no-two-in-a-row rule. The
+`luaIgnitionSkip` output reports the combined per-event decision despite its
+Lua-specific name.
 
 Separately, `LimpManager` requests `ClearReason::LaunchCut` for fuel and/or spark
 when the corresponding cut is enabled, `isLaunchCondition` is true, and
@@ -365,6 +382,7 @@ Review a log in this order:
 | Ignition ramp and target aggregation | [ignition_state.cpp](../../firmware/controllers/algo/ignition/ignition_state.cpp), [engine2.cpp](../../firmware/controllers/algo/engine2.cpp); [timing tests](../../unit_tests/tests/launch/test_ignition_angle_advance.cpp), [skip-ratio tests](../../unit_tests/tests/launch/test_spark_skip_ratio.cpp), [target aggregation tests](../../unit_tests/tests/launch/test_launch_target_skip_ratio.cpp). |
 | Full cut and event skipping | [limp_manager.cpp](../../firmware/controllers/limp_manager.cpp), [spark_logic.cpp](../../firmware/controllers/engine_cycle/spark_logic.cpp); `LaunchControl.hardSkip` covers the hard limiter's skip behavior. |
 | Fuel coefficient and learning inhibition | [fuel_math.cpp](../../firmware/controllers/algo/fuel_math.cpp), [closed_loop_fuel.cpp](../../firmware/controllers/math/closed_loop_fuel.cpp), [long_term_fuel_trim.cpp](../../firmware/controllers/long_term_fuel_trim.cpp); `ClosedLoopFuel.pausedDuringTwoStepLaunch` in [test_stft.cpp](../../unit_tests/tests/test_stft.cpp), `LTFT.pausedDuringTwoStepLaunch` in [test_long_term_fuel_trim.cpp](../../unit_tests/tests/controllers/test_long_term_fuel_trim.cpp). |
+| Spark cut pattern | `SoftSparkLimiter::patternSkip()` in [launch_control.cpp](../../firmware/controllers/algo/launch_control.cpp); [test_spark_cut_pattern.cpp](../../unit_tests/tests/launch/test_spark_cut_pattern.cpp) (`SparkCutPattern.*`). |
 | Closed-loop (PID) launch | [launch_control.cpp](../../firmware/controllers/algo/launch_control.cpp) `updatePid()`, [settings](../../firmware/controllers/algo/launch_control_pid_engineConfiguration.txt); [test_launch_pid.cpp](../../unit_tests/tests/launch/test_launch_pid.cpp) (`LaunchPid.*`). |
 | Lua trigger and reset behavior | [lua_hooks.cpp](../../firmware/controllers/lua/lua_hooks.cpp), [engine.cpp](../../firmware/controllers/algo/engine.cpp). |
 

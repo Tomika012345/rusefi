@@ -74,9 +74,21 @@ public:
 	);
 	[[nodiscard]] float getTargetSkipRatio() const { return targetSkipRatio; }
 
-	bool shouldSkip();
+	/**
+	 * @param firingIndex position of this spark in the firing order (0 = first cylinder to fire),
+	 *                    used by the Rolling and Paired patterns [tag:spark_cut_pattern]
+	 */
+	bool shouldSkip(size_t firingIndex = 0);
 private:
+	bool patternSkip(size_t firingIndex);
+	void startCycle(size_t cylinders);
+
     const bool allowHardCut;
 	bool wasJustSkipped = false;
 	float targetSkipRatio = 0;
+	// Rolling / Paired state: sparks to skip in the current engine cycle, as bits by firing index
+	uint32_t cutMask = 0;
+	size_t rotation = 0;
+	float cycleAccumulator = 0;
+	int lastFiringIndex = -1;
 };
