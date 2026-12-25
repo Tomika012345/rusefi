@@ -403,10 +403,10 @@ class VeAutotunePageTest {
             assertFalse(hasColour(untouched, 0xd85a30, untouched.getWidth() - 10, untouched.getWidth()));
 
             // the Bar tick box hides the bars
-            button(pane, "Bar").doClick();
+            button(pane, "Change").doClick();
             java.awt.image.BufferedImage hidden = paintCell(table, 0, 2);
             assertFalse(hasColour(hidden, 0x1d9e75, hidden.getWidth() - 10, hidden.getWidth()), "bar hidden");
-            button(pane, "Bar").doClick();
+            button(pane, "Change").doClick();
 
             // pointing at a cell count frames that group's cells
             pane.session.learner().setLocked(java.util.Collections.singletonList(new int[]{0, 0}), true);

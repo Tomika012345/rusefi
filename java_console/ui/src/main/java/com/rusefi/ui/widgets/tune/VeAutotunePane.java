@@ -49,8 +49,10 @@ public final class VeAutotunePane extends JPanel {
     final JToggleButton start = new JToggleButton("Start tuning");
     final JLabel status = new JLabel("Waiting for a tune");
     /** Show the tune-count pie and the change bar in the VE cells. */
-    private final JCheckBox pieBox = new JCheckBox("Pie", true);
-    private final JCheckBox barBox = new JCheckBox("Bar", true);
+    private final JToggleButton pieBox = new JToggleButton("Progress", VeAutotuneCellMarks.legendIcon(VeLearner.Status.LEARNING), true);
+    private final JToggleButton barBox = new JToggleButton("Change", VeAutotuneCellMarks.changeIcon(), true);
+    /** One width for the status frame and the right-hand column under it, so their edges line up. */
+    private static final int SIDE_WIDTH = 290;
     private final JComboBox<String> tableBox = new JComboBox<>();
     private final JButton tableMenu = new JButton("Table ▾");
     private final JButton revert = new JButton("Revert VE");
@@ -185,10 +187,11 @@ public final class VeAutotunePane extends JPanel {
         // two rows of equal cells: every button and box the same size, the same gaps
         JPanel bars = new JPanel(new GridLayout(2, 6, 6, 6));
         bars.add(start);
-        JPanel glyphs = new JPanel(new GridLayout(1, 2, 4, 0));
-        glyphs.add(pieBox);
-        glyphs.add(barBox);
-        bars.add(glyphs);
+        // the two view toggles share one cell evenly, like the buttons around them
+        JPanel views = new JPanel(new GridLayout(1, 2, 4, 0));
+        views.add(pieBox);
+        views.add(barBox);
+        bars.add(views);
         bars.add(tableMenu);
         bars.add(revert);
         bars.add(burn);
@@ -200,8 +203,12 @@ public final class VeAutotunePane extends JPanel {
         bars.add(delayButton);
         bars.add(logButton);
         demo.setToolTipText("Run a demo session on the built-in simulated engine (no ECU needed)");
-        pieBox.setToolTipText("Pie in each VE cell: how much of the needed data it has");
-        barBox.setToolTipText("Bar in each VE cell: how far the autotuner moved it since the start");
+        pieBox.setToolTipText("Show tune progress: a pie in each VE cell, full when it has enough data");
+        barBox.setToolTipText("Show VE change: a bar in each VE cell, up or down by how far the autotuner moved it");
+        for (JToggleButton t : new JToggleButton[]{pieBox, barBox}) {
+            t.setIconTextGap(3);
+            t.setMargin(new Insets(2, 3, 2, 3));
+        }
         presetBox.setToolTipText("Tuning preset");
         // the closed boxes show short names, the lists the full ones
         presetBox.setRenderer(shortName(presetBox.getRenderer(),
@@ -223,7 +230,7 @@ public final class VeAutotunePane extends JPanel {
         frame.setBorder(BorderFactory.createCompoundBorder(
             BorderFactory.createLineBorder(TuningStyle.cardBorder()), BorderFactory.createEmptyBorder(4, 10, 4, 10)));
         frame.add(status);
-        frame.setPreferredSize(new Dimension(260, 66));
+        frame.setPreferredSize(new Dimension(SIDE_WIDTH, 66));
         JPanel corner = new JPanel(new BorderLayout(0, 4));
         corner.add(frame, BorderLayout.CENTER);
         corner.add(tableBox, BorderLayout.SOUTH);
@@ -235,11 +242,10 @@ public final class VeAutotunePane extends JPanel {
         header.add(corner, BorderLayout.EAST);
 
         // λ (or AFR) vs target and the VE error are drawn in the chart's top-right corner
-        JPanel chartRow = new JPanel(new BorderLayout(6, 0));
-        chartRow.add(chart);
-        chartRow.add(lights, BorderLayout.EAST);
-        chartRow.setPreferredSize(new Dimension(600, 130));
-        JPanel upper = chartRow;
+        // the chart as wide as the table under it; the condition lights head the right-hand column
+        chart.setPreferredSize(new Dimension(600, 130));
+        JPanel upper = new JPanel(new BorderLayout());
+        upper.add(chart);
 
         JPanel centre = new JPanel(new BorderLayout(0, 6));
         centre.add(upper, BorderLayout.NORTH);
@@ -247,7 +253,7 @@ public final class VeAutotunePane extends JPanel {
         centre.add(tableSlot, BorderLayout.CENTER);
 
         JScrollPane sideScroll = new JScrollPane(side, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-        sideScroll.setPreferredSize(new Dimension(290, 400));
+        sideScroll.setPreferredSize(new Dimension(SIDE_WIDTH, 400));
         sideScroll.setBorder(BorderFactory.createEmptyBorder());
 
         JPanel live = new JPanel(new BorderLayout(8, 6));
@@ -1802,10 +1808,14 @@ public final class VeAutotunePane extends JPanel {
         final JPanel risks = new JPanel(new GridLayout(0, 1));
         final JPanel legend = new JPanel(new GridLayout(0, 2, 8, 0));
         final JPanel hints = new JPanel(new GridLayout(0, 1));
+        private JPanel hintsBox;
         private String lastKey = "";
 
         SidePanel() {
             setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
+            JPanel cond = box("Learning conditions");
+            cond.add(lights);
+            add(cond);
             // coverage and the cell counts in one area; Autofill… is in the Table menu
             JPanel cov = box("Tuning coverage");
             cov.add(bar);
@@ -1814,9 +1824,10 @@ public final class VeAutotunePane extends JPanel {
             cov.add(Box.createVerticalStrut(6));
             cov.add(legend);
             add(cov);
-            JPanel h = box("Hints");
-            h.add(hints);
-            add(h);
+            hintsBox = box("Hints");
+            hintsBox.add(hints);
+            add(hintsBox);
+            hintsBox.setVisible(false);
         }
 
         private JPanel box(String title) {
@@ -1849,20 +1860,42 @@ public final class VeAutotunePane extends JPanel {
             bar.counts = cov.counts;
             bar.repaint();
             Double acc = lastAutofillAccuracy;
-            coverage.setText(String.format(Locale.ROOT, "<html><div style='width:230px'>%.0f %% of cells tuned<br>%.0f %% of driving time in tuned cells%s</div></html>",
+            coverage.setText(String.format(Locale.ROOT, "%.0f %% of cells tuned · %.0f %% of driving time%s",
                 cov.tunedCellShare * 100, cov.tunedTimeShare * 100,
-                acc == null ? "" : String.format(Locale.ROOT, "<br>Autofill accuracy ± %.1f %%", acc)));
+                acc == null ? "" : String.format(Locale.ROOT, " · autofill ± %.1f %%", acc)));
+            coverage.setToolTipText("Share of cells tuned, and of the time you drove in tuned cells");
             String key = cov.risks.size() + "|" + cov.counts + "|" + session.hints().hints() + "|" + selection().size();
             if (!key.equals(lastKey)) {
                 lastKey = key;
                 risks.removeAll();
-                for (Coverage.Risk r : cov.risks) {
-                    JLabel l = new JLabel("<html><div style='width:230px'>● " + r.text + "</div></html>");
-                    l.setForeground(r.level == Coverage.Level.RED ? new Color(0xc62828) : r.level == Coverage.Level.AMBER ? new Color(0xef6c00) : AutotunePalette.muted()); // [tag:fixed_color] status/data colour with the same meaning in every theme
-                    risks.add(l);
+                // the two most important risks; the rest behind "+N more"
+                Font small = getFont().deriveFont(getFont().getSize2D() - 1f);
+                StringBuilder rest = new StringBuilder("<html>");
+                for (int i = 0; i < cov.risks.size(); i++) {
+                    Coverage.Risk r = cov.risks.get(i);
+                    if (i < 2) {
+                        JLabel l = new JLabel("● " + r.text);
+                        l.setFont(small);
+                        l.setToolTipText(r.text);
+                        l.setForeground(r.level == Coverage.Level.RED ? new Color(0xc62828) : r.level == Coverage.Level.AMBER ? new Color(0xef6c00) : AutotunePalette.muted()); // [tag:fixed_color] status/data colour with the same meaning in every theme
+                        risks.add(l);
+                    } else {
+                        rest.append(r.text).append("<br>");
+                    }
+                }
+                if (cov.risks.size() > 2) {
+                    JLabel more = new JLabel("+" + (cov.risks.size() - 2) + " more");
+                    more.setFont(small);
+                    more.setForeground(AutotunePalette.muted());
+                    more.setToolTipText(rest.append("</html>").toString());
+                    risks.add(more);
                 }
                 legend.removeAll();
                 for (Map.Entry<VeLearner.Status, Integer> e : cov.counts.entrySet()) {
+                    if (e.getValue() == 0) {
+                        // only the groups that have cells
+                        continue;
+                    }
                     JLabel l = new JLabel(e.getKey().label + "  " + e.getValue());
                     l.setIcon(VeAutotuneCellMarks.legendIcon(e.getKey()));
                     // the pointer on a count frames that group's cells in the table
@@ -1883,11 +1916,7 @@ public final class VeAutotunePane extends JPanel {
                 }
                 hints.removeAll();
                 List<String> hs = session.hints().hints();
-                if (hs.isEmpty()) {
-                    JLabel none = new JLabel("No patterns found yet");
-                    none.setForeground(AutotunePalette.muted());
-                    hints.add(none);
-                }
+                hintsBox.setVisible(!hs.isEmpty());
                 for (String s : hs) {
                     JLabel l = new JLabel("<html><div style='width:240px'>" + s + "</div></html>");
                     l.setForeground(new Color(0x1565c0)); // [tag:fixed_color] status/data colour with the same meaning in every theme

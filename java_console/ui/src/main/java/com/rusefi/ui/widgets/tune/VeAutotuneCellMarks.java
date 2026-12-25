@@ -179,6 +179,32 @@ final class VeAutotuneCellMarks implements TuningTableView.CellDecorator {
         };
     }
 
+    /** The change bar's icon: a track with a green part up and a coral part down. */
+    static Icon changeIcon() {
+        return new Icon() {
+            @Override
+            public void paintIcon(Component c, Graphics g, int x, int y) {
+                g.setColor(com.rusefi.ui.widgets.tune.autotune.AutotunePalette.muted());
+                g.drawLine(x + 6, y + 1, x + 6, y + 13);
+                g.drawLine(x + 3, y + 7, x + 9, y + 7);
+                g.setColor(RAISED);
+                g.fillRect(x + 4, y + 2, 5, 5);
+                g.setColor(LOWERED);
+                g.fillRect(x + 4, y + 8, 5, 3);
+            }
+
+            @Override
+            public int getIconWidth() {
+                return 13;
+            }
+
+            @Override
+            public int getIconHeight() {
+                return 14;
+            }
+        };
+    }
+
     /** The autotuner's lines first, then what the editor already shows (an unburned value). */
     private static String withEarlier(String autotune, String earlier) {
         if (earlier == null || earlier.isEmpty()) {

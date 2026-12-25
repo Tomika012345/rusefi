@@ -11,7 +11,7 @@ them over as its new values. Right-click cells to lock or unlock them (the autot
 you still can), set their authority or allowed area, or revert them. Each cell shows a tune-count pie on the
 left (empty ring: no data, amber share: samples collected so far, green: tuned; a padlock instead on locked
 cells) and a change bar on the right (up: VE raised, down: lowered since the session start; square-root scale,
-full height and a red cap at the cell's change limit), both only where they fit beside the value; the Pie and Bar tick boxes hide them. Cells keep the editor's VE
+full height and a red cap at the cell's change limit), both only where they fit beside the value; the Progress and Change toggles hide them. Cells keep the editor's VE
 colours. Pointing at a group in the cell counts (no data, learning, tuned, locked, drifting…) frames its cells
 in the table. Locked cells
 have a blue frame (a corner tab in narrow cells), drifting cells an orange frame; a cell's tooltip shows its
@@ -23,13 +23,14 @@ Nothing is burned to flash unless you press **Burn to flash…**.
 
 ## The page and its windows
 
-* **The page**: two rows of equal buttons: Start / Pause, Pie and Bar (show or hide the cell glyphs), Table ▾ (Autofill…, reload,
+* **The page**: two rows of equal buttons: Start / Pause, Progress and Change (show or hide the cell pie and bar), Table ▾ (Autofill…, reload,
   backup, backups folder, test write, table info), Revert VE, Burn to flash…, Simulator; Preset and the window
   buttons. The autotuner's status (● LEARNING, why learning is off, alarms) is framed text in the top-right
-  corner. Below: a 12 s mixture chart with a translucent area per reason learning was off and, in its top-right
-  corner, mixture vs target (λ or AFR as the tune's `useLambdaOnInterface` says) and the VE error; the VE table,
+  corner. Below: a 12 s mixture chart as wide as the table, with a translucent area per reason learning was off
+  and, in its top-right corner, mixture vs target (λ or AFR as the tune's `useLambdaOnInterface` says) and the VE error; the VE table,
   whose toolbar adds Lock, Unlock and Lock tuned to the editor's own tools (Δ, interpolate, smooth, rebin); a
-  side panel with coverage, risks and cell counts in one area, and hints; Autofill… is in the Table menu. The
+  right-hand column with the learning-condition lights, then coverage (one summary line, the two main risks,
+  the groups that have cells) and hints when there are any; Autofill… is in the Table menu. The
   target table is its own Tuning page.
 * **Mapping…**: which output channel plays which role. Saved per firmware signature.
 * **Filters…**: a tick box per condition (unticked: it never stops learning, shown as "off" on the page) with
