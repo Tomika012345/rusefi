@@ -11,7 +11,9 @@ them over as its new values. Right-click cells to lock or unlock them (the autot
 you still can), set their authority or allowed area, or revert them. Each cell shows a tune-count pie on the
 left (empty ring: no data, amber share: samples collected so far, green: tuned; a padlock instead on locked
 cells) and a change bar on the right (up: VE raised, down: lowered since the session start; square-root scale,
-full height and a red cap at the cell's change limit), both only where they fit beside the value. Locked cells
+full height and a red cap at the cell's change limit), both only where they fit beside the value; the Pie and Bar tick boxes hide them. Cells keep the editor's VE
+colours. Pointing at a group in the cell counts (no data, learning, tuned, locked, drifting…) frames its cells
+in the table. Locked cells
 have a blue frame (a corner tab in narrow cells), drifting cells an orange frame; a cell's tooltip shows its
 statistics. The
 simulator's table shows in the same editor, from a one-table INI kept in memory (`SimulatorVeTable`).
@@ -21,7 +23,7 @@ Nothing is burned to flash unless you press **Burn to flash…**.
 
 ## The page and its windows
 
-* **The page**: two rows of equal buttons: Start / Pause, colours (by tuning status or by value), Table ▾ (reload,
+* **The page**: two rows of equal buttons: Start / Pause, Pie and Bar (show or hide the cell glyphs), Table ▾ (Autofill…, reload,
   backup, backups folder, test write, table info), Revert VE, Burn to flash…, Simulator; Preset and the window
   buttons. The autotuner's status (● LEARNING, why learning is off, alarms) is framed text in the top-right
   corner. Below: a 12 s mixture chart with a translucent area per reason learning was off and, in its top-right

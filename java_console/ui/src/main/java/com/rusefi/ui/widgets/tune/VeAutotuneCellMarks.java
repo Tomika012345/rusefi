@@ -13,7 +13,7 @@ import java.util.Map;
 
 /**
  * [tag:ve_autotune_page] What the autotuner knows about each cell, drawn on Tuning's own table editor:
- * tuning-status colours (or the editor's usual value colours), a tune-count pie on the left (empty ring, amber
+ * the editor's own value colours stay; a tune-count pie on the left (empty ring, amber
  * share of the samples needed, green when tuned; a padlock instead on locked cells), a change bar on the
  * right (up = VE raised, down = lowered since the session start, square-root scale, full height = the
  * cell's change limit, red cap at it), both only where they fit beside the value, frames on locked and drifting cells, a stroke through
@@ -29,11 +29,13 @@ final class VeAutotuneCellMarks implements TuningTableView.CellDecorator {
     private static final Color LOWERED = new Color(0xd85a30); // [tag:fixed_color] status/data colour with the same meaning in every theme
     private static final Color LIMIT = new Color(0xc62828); // [tag:fixed_color] status/data colour with the same meaning in every theme
     private static final Color OUTSIDE = new Color(0, 0, 0, 70); // [tag:fixed_color] status/data colour with the same meaning in every theme
-    private static final Color LEARNING_LOW = new Color(0xfff3d6); // [tag:fixed_color] status/data colour with the same meaning in every theme
-    private static final Color LEARNING_HIGH = new Color(0xffc861); // [tag:fixed_color] status/data colour with the same meaning in every theme
+    private static final Color HIGHLIGHT = new Color(0x00b8d4); // [tag:fixed_color] status/data colour with the same meaning in every theme
 
     private AutotuneSession session;
-    private boolean statusColours = true;
+    private boolean showPie = true;
+    private boolean showBar = true;
+    /** Cells of this status get a highlight frame, while the pointer is on its count; null for none. */
+    private VeLearner.Status highlight;
     private final Map<Long, Double> preview = new HashMap<>();
     private double[][] plusMinus;
 
@@ -43,9 +45,20 @@ final class VeAutotuneCellMarks implements TuningTableView.CellDecorator {
         plusMinus = null;
     }
 
-    /** True: cells show their tuning status; false: the editor's usual colours by value. */
-    void setStatusColours(boolean statusColours) {
-        this.statusColours = statusColours;
+    void setShowPie(boolean showPie) {
+        this.showPie = showPie;
+    }
+
+    void setShowBar(boolean showBar) {
+        this.showBar = showBar;
+    }
+
+    void setHighlight(VeLearner.Status highlight) {
+        this.highlight = highlight;
+    }
+
+    VeLearner.Status highlight() {
+        return highlight;
     }
 
     void setPreview(Map<int[], Double> values, double[][] plusMinus) {
@@ -73,21 +86,6 @@ final class VeAutotuneCellMarks implements TuningTableView.CellDecorator {
             return;
         }
         VeLearner.Status status = l.status(r, c);
-        if (statusColours) {
-            Color fill = VeGridView.statusColour(status);
-            if (status == VeLearner.Status.LEARNING) {
-                // shaded by progress: pale to stronger amber
-                fill = VeGridView.mix(LEARNING_LOW, LEARNING_HIGH, (float) l.confidence(r, c));
-            }
-            Color table = UIManager.getColor("Table.background");
-            if (table != null && luminance(table) < 0.5) {
-                // dark theme: the status colour as a tint of the dark cell, not a bright pastel
-                fill = VeGridView.mix(table, fill, 0.38f);
-            }
-            Color background = selected ? CalibrationColorPalette.selected(fill) : fill;
-            cell.setBackground(background);
-            cell.setForeground(CalibrationColorPalette.foreground(background));
-        }
         Double p = preview.get(key(r, c));
         if (p != null) {
             cell.setText(String.format(Locale.ROOT, "%." + decimals(cell.getText()) + "f", p));
@@ -106,10 +104,79 @@ final class VeAutotuneCellMarks implements TuningTableView.CellDecorator {
         double limit = l.totalLimitPercent(r, c);
         double change = l.original(r, c) > 0 ? (l.value(r, c) / l.original(r, c) - 1) * 100 : 0;
         Border marks = new Marks(locked, drifting, outside,
-            tuneShare, limit > 0 ? change / limit : 0, limit > 0 && Math.abs(change) >= limit - 0.05);
+            showPie ? tuneShare : Double.NaN, showBar && limit > 0 ? change / limit : Double.NaN,
+            showBar && limit > 0 && Math.abs(change) >= limit - 0.05, status == highlight);
         Border current = cell.getBorder();
         cell.setBorder(current == null ? marks : BorderFactory.createCompoundBorder(current, marks));
         cell.setToolTipText(withEarlier(VeGridView.cellTooltip(s, r, c, p, plusMinus), cell.getToolTipText()));
+    }
+
+    /** The glyph a status shows in the table, for the cell counts: ring, pie, disc, padlock, frame or capped bar. */
+    static Icon legendIcon(VeLearner.Status status) {
+        return new Icon() {
+            @Override
+            public void paintIcon(Component c, Graphics g0, int x, int y) {
+                Graphics2D g = (Graphics2D) g0.create();
+                try {
+                    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    Color ring = com.rusefi.ui.widgets.tune.autotune.AutotunePalette.muted();
+                    int px = x + 1, py = y + 2;
+                    switch (status) {
+                        case TUNED:
+                            g.setColor(TUNED);
+                            g.fillOval(px, py, 10, 10);
+                            break;
+                        case LEARNING:
+                        case NEARLY:
+                            g.setColor(LEARNING);
+                            g.fill(new java.awt.geom.Arc2D.Double(px, py, 10, 10, 90,
+                                status == VeLearner.Status.NEARLY ? -300 : -150, java.awt.geom.Arc2D.PIE));
+                            g.setColor(ring);
+                            g.drawOval(px, py, 10, 10);
+                            break;
+                        case LOCKED:
+                        case AUTO_LOCKED:
+                            g.setColor(LOCK);
+                            g.setStroke(new BasicStroke(1.3f));
+                            g.drawArc(px + 2, py, 5, 6, 0, 180);
+                            g.fillRect(px + 1, py + 4, 8, 6);
+                            break;
+                        case DRIFTING:
+                            g.setColor(DRIFT);
+                            g.setStroke(new BasicStroke(2f));
+                            g.drawRect(px, py, 10, 10);
+                            break;
+                        case AT_LIMIT:
+                            g.setColor(RAISED);
+                            g.fillRect(px + 3, py + 2, 5, 8);
+                            g.setColor(LIMIT);
+                            g.fillRect(px + 2, py, 7, 2);
+                            break;
+                        case ESTIMATED:
+                            g.setColor(ring);
+                            g.setStroke(new BasicStroke(1.1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 1f, new float[]{2, 2}, 0));
+                            g.drawOval(px, py, 10, 10);
+                            break;
+                        default:
+                            g.setColor(ring);
+                            g.setStroke(new BasicStroke(1.1f));
+                            g.drawOval(px, py, 10, 10);
+                    }
+                } finally {
+                    g.dispose();
+                }
+            }
+
+            @Override
+            public int getIconWidth() {
+                return 14;
+            }
+
+            @Override
+            public int getIconHeight() {
+                return 14;
+            }
+        };
     }
 
     /** The autotuner's lines first, then what the editor already shows (an unburned value). */
@@ -122,10 +189,6 @@ final class VeAutotuneCellMarks implements TuningTableView.CellDecorator {
 
     private static String inner(String html) {
         return html.replaceFirst("(?i)^<html>", "").replaceFirst("(?i)</html>$", "");
-    }
-
-    private static double luminance(Color c) {
-        return (0.299 * c.getRed() + 0.587 * c.getGreen() + 0.114 * c.getBlue()) / 255;
     }
 
     private static int decimals(String text) {
@@ -148,13 +211,17 @@ final class VeAutotuneCellMarks implements TuningTableView.CellDecorator {
         private final double changeShare;
         private final boolean atLimit;
 
+        private final boolean highlighted;
+
+        /** @param tuneShare NaN hides the pie; @param changeShare NaN hides the bar */
         Marks(boolean locked, boolean drifting, boolean outside, double tuneShare, double changeShare,
-              boolean atLimit) {
+              boolean atLimit, boolean highlighted) {
+            this.highlighted = highlighted;
             this.locked = locked;
             this.drifting = drifting;
             this.outside = outside;
             this.tuneShare = tuneShare;
-            this.changeShare = Math.max(-1, Math.min(1, changeShare));
+            this.changeShare = Double.isNaN(changeShare) ? Double.NaN : Math.max(-1, Math.min(1, changeShare));
             this.atLimit = atLimit;
         }
 
@@ -181,16 +248,24 @@ final class VeAutotuneCellMarks implements TuningTableView.CellDecorator {
                     g.setStroke(new BasicStroke(1.5f));
                     g.drawRect(x + 1, y + 1, w - 3, h - 3);
                 }
+                if (highlighted) {
+                    // the group under the pointer in the cell counts: a bright frame over any other
+                    g.setColor(HIGHLIGHT);
+                    g.setStroke(new BasicStroke(2.5f));
+                    g.drawRect(x + 1, y + 1, w - 3, h - 3);
+                }
                 if (glyphs) {
                     int cy = y + h / 2;
                     int d = Math.min(10, room - 5);
                     if (locked) {
                         g.setColor(LOCK);
                         paintPadlock(g, x + 3, cy - 5);
-                    } else {
+                    } else if (!Double.isNaN(tuneShare)) {
                         paintPie(g, x + 3, cy - d / 2, d, c);
                     }
-                    paintBar(g, x + w - 8, y + 3, h - 6, c);
+                    if (!Double.isNaN(changeShare)) {
+                        paintBar(g, x + w - 8, y + 3, h - 6, c);
+                    }
                 } else if (locked) {
                     g.setColor(LOCK);
                     // a narrow cell: a corner tab instead, so the glyph never covers the value

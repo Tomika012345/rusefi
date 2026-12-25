@@ -48,7 +48,9 @@ public final class VeAutotunePane extends JPanel {
     // top bar
     final JToggleButton start = new JToggleButton("Start tuning");
     final JLabel status = new JLabel("Waiting for a tune");
-    private final JComboBox<VeGridView.Colours> coloursBox = new JComboBox<>(VeGridView.Colours.values());
+    /** Show the tune-count pie and the change bar in the VE cells. */
+    private final JCheckBox pieBox = new JCheckBox("Pie", true);
+    private final JCheckBox barBox = new JCheckBox("Bar", true);
     private final JComboBox<String> tableBox = new JComboBox<>();
     private final JButton tableMenu = new JButton("Table ▾");
     private final JButton revert = new JButton("Revert VE");
@@ -183,7 +185,10 @@ public final class VeAutotunePane extends JPanel {
         // two rows of equal cells: every button and box the same size, the same gaps
         JPanel bars = new JPanel(new GridLayout(2, 6, 6, 6));
         bars.add(start);
-        bars.add(coloursBox);
+        JPanel glyphs = new JPanel(new GridLayout(1, 2, 4, 0));
+        glyphs.add(pieBox);
+        glyphs.add(barBox);
+        bars.add(glyphs);
         bars.add(tableMenu);
         bars.add(revert);
         bars.add(burn);
@@ -195,11 +200,10 @@ public final class VeAutotunePane extends JPanel {
         bars.add(delayButton);
         bars.add(logButton);
         demo.setToolTipText("Run a demo session on the built-in simulated engine (no ECU needed)");
-        coloursBox.setToolTipText("Cell colours: by tuning status or by value");
+        pieBox.setToolTipText("Pie in each VE cell: how much of the needed data it has");
+        barBox.setToolTipText("Bar in each VE cell: how far the autotuner moved it since the start");
         presetBox.setToolTipText("Tuning preset");
         // the closed boxes show short names, the lists the full ones
-        coloursBox.setRenderer(shortName(coloursBox.getRenderer(),
-            v -> v == VeGridView.Colours.TUNING ? "By status" : "By value"));
         presetBox.setRenderer(shortName(presetBox.getRenderer(),
             v -> v == AutotuneSettings.Preset.SAFE_FIRST_DRIVE ? "Safe start" : String.valueOf(v)));
         for (Component c : bars.getComponents()) {
@@ -259,12 +263,24 @@ public final class VeAutotunePane extends JPanel {
             }
             start.setText(start.isSelected() ? "Pause" : "Start tuning");
         });
-        coloursBox.addActionListener(e -> {
-            grid.setColours((VeGridView.Colours) coloursBox.getSelectedItem());
-            marks.setStatusColours(coloursBox.getSelectedItem() == VeGridView.Colours.TUNING);
+        // VE colours only; the pie and the bar carry the tuning state
+        grid.setColours(VeGridView.Colours.VE);
+        java.util.prefs.Preferences glyphPrefs = java.util.prefs.Preferences.userNodeForPackage(VeAutotunePane.class)
+            .node("veAutotune");
+        pieBox.setSelected(glyphPrefs.getBoolean("showPie", true));
+        barBox.setSelected(glyphPrefs.getBoolean("showBar", true));
+        marks.setShowPie(pieBox.isSelected());
+        marks.setShowBar(barBox.isSelected());
+        pieBox.addActionListener(e -> {
+            marks.setShowPie(pieBox.isSelected());
+            glyphPrefs.putBoolean("showPie", pieBox.isSelected());
             repaintTables();
         });
-        coloursBox.setSelectedItem(VeGridView.Colours.TUNING);
+        barBox.addActionListener(e -> {
+            marks.setShowBar(barBox.isSelected());
+            glyphPrefs.putBoolean("showBar", barBox.isSelected());
+            repaintTables();
+        });
         tableBox.addActionListener(e -> {
             if (!configuring && tableBox.getSelectedIndex() >= 0 && tableBox.getSelectedIndex() < maps.size()
                 && maps.get(tableBox.getSelectedIndex()) != map) {
@@ -785,6 +801,14 @@ public final class VeAutotunePane extends JPanel {
         grid.setSession(s, target);
         marks.setSession(s);
         repaintTables();
+    }
+
+    /** Frames the cells of one status in the table, or none. */
+    void highlightGroup(VeLearner.Status status) {
+        if (marks.highlight() != status) {
+            marks.setHighlight(status);
+            repaintTables();
+        }
     }
 
     private void repaintTables() {
@@ -1840,7 +1864,21 @@ public final class VeAutotunePane extends JPanel {
                 legend.removeAll();
                 for (Map.Entry<VeLearner.Status, Integer> e : cov.counts.entrySet()) {
                     JLabel l = new JLabel(e.getKey().label + "  " + e.getValue());
-                    l.setIcon(new ColourIcon(VeGridView.statusColour(e.getKey())));
+                    l.setIcon(VeAutotuneCellMarks.legendIcon(e.getKey()));
+                    // the pointer on a count frames that group's cells in the table
+                    VeLearner.Status status = e.getKey();
+                    l.setToolTipText("Point here to frame the " + status.label.toLowerCase(Locale.ROOT) + " cells");
+                    l.addMouseListener(new java.awt.event.MouseAdapter() {
+                        @Override
+                        public void mouseEntered(java.awt.event.MouseEvent ev) {
+                            highlightGroup(status);
+                        }
+
+                        @Override
+                        public void mouseExited(java.awt.event.MouseEvent ev) {
+                            highlightGroup(null);
+                        }
+                    });
                     legend.add(l);
                 }
                 hints.removeAll();
@@ -1929,26 +1967,4 @@ public final class VeAutotunePane extends JPanel {
         }
     }
 
-    private static final class ColourIcon implements Icon {
-        final Color c;
-
-        ColourIcon(Color c) {
-            this.c = c;
-        }
-
-        public void paintIcon(Component comp, Graphics g, int x, int y) {
-            g.setColor(c);
-            g.fillRect(x, y + 2, 10, 10);
-            g.setColor(AutotunePalette.muted());
-            g.drawRect(x, y + 2, 10, 10);
-        }
-
-        public int getIconWidth() {
-            return 14;
-        }
-
-        public int getIconHeight() {
-            return 14;
-        }
-    }
 }

@@ -47,6 +47,10 @@ public class VeAutotuneDemoScreenshot {
         SwingUtilities.invokeAndWait(() -> delay.setVisible(false));
         Thread.sleep(400);
         shot(frame[0], new File(out, "autotune_live.png"));
+        SwingUtilities.invokeAndWait(() -> pane[0].highlightGroup(com.rusefi.ui.widgets.tune.autotune.VeLearner.Status.LEARNING));
+        Thread.sleep(300);
+        shot(frame[0], new File(out, "autotune_highlight.png"));
+        SwingUtilities.invokeAndWait(() -> pane[0].highlightGroup(null));
         SwingUtilities.invokeAndWait(() -> delay.setVisible(true));
         Thread.sleep(400);
         JTabbedPane methods = find(delay, JTabbedPane.class, null);

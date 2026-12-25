@@ -223,7 +223,7 @@ class VeAutotunePageTest {
             java.util.List<String> page = new java.util.ArrayList<>();
             collectTexts(pane, page);
             for (String gone : new String[]{"Undo last minute", "Undo last", "Smooth selection…", "Stats", "Selection",
-                "VE table", "Target λ / AFR", "Autotune status"}) {
+                "VE table", "Target λ / AFR", "Autotune status", "By status", "Tuning colours", "Autofill…"}) {
                 assertFalse(page.contains(gone), gone);
             }
 
@@ -401,6 +401,20 @@ class VeAutotunePageTest {
             java.awt.image.BufferedImage untouched = paintCell(table, 0, 1);
             assertFalse(hasColour(untouched, 0x1d9e75, untouched.getWidth() - 10, untouched.getWidth()), "no change, no bar");
             assertFalse(hasColour(untouched, 0xd85a30, untouched.getWidth() - 10, untouched.getWidth()));
+
+            // the Bar tick box hides the bars
+            button(pane, "Bar").doClick();
+            java.awt.image.BufferedImage hidden = paintCell(table, 0, 2);
+            assertFalse(hasColour(hidden, 0x1d9e75, hidden.getWidth() - 10, hidden.getWidth()), "bar hidden");
+            button(pane, "Bar").doClick();
+
+            // pointing at a cell count frames that group's cells
+            pane.session.learner().setLocked(java.util.Collections.singletonList(new int[]{0, 0}), true);
+            pane.highlightGroup(com.rusefi.ui.widgets.tune.autotune.VeLearner.Status.LOCKED);
+            assertTrue(hasColour(paintCell(table, 1, 1), 0x00b8d4, 0, 84), "locked cell framed");
+            assertFalse(hasColour(paintCell(table, 0, 1), 0x00b8d4, 0, 84), "others not");
+            pane.highlightGroup(null);
+            assertFalse(hasColour(paintCell(table, 1, 1), 0x00b8d4, 0, 84), "frame gone with the pointer");
         });
     }
 
