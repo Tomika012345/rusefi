@@ -496,13 +496,7 @@ public final class VeLearner {
             p = Math.min(p, current);
         }
 
-        double limit = st.maxTotalPercent * cell.authority;
-        if (rpmAxis[c] <= st.idleRpmMax && loadAxis[r] <= st.idleLoadMax) {
-            limit = Math.min(limit, st.idleMaxTotalPercent * cell.authority);
-        }
-        if (loadAxis[r] >= st.highLoadMin) {
-            limit = Math.min(limit, st.highLoadMaxTotalPercent * cell.authority);
-        }
+        double limit = totalLimitPercent(r, c);
         double lo = original[r][c] * (1 - limit / 100), hi = original[r][c] * (1 + limit / 100);
         double beforeTotal = p;
         p = clamp(p, Math.min(lo, current), Math.max(hi, current));
@@ -618,6 +612,19 @@ public final class VeLearner {
     }
 
     // ------------------------------------------------------------------ status
+
+    /** How far, in %, the cell may move from its session-start value: authority × the region's limit. */
+    public double totalLimitPercent(int r, int c) {
+        double authority = cells[r][c].authority;
+        double limit = st.maxTotalPercent * authority;
+        if (rpmAxis[c] <= st.idleRpmMax && loadAxis[r] <= st.idleLoadMax) {
+            limit = Math.min(limit, st.idleMaxTotalPercent * authority);
+        }
+        if (loadAxis[r] >= st.highLoadMin) {
+            limit = Math.min(limit, st.highLoadMaxTotalPercent * authority);
+        }
+        return limit;
+    }
 
     public double confidence(int r, int c) {
         return Math.min(1, cells[r][c].weightSum / Math.max(1e-6, st.samplesForFullConfidence));

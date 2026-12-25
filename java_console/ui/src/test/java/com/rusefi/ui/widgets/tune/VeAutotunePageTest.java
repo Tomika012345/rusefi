@@ -141,9 +141,6 @@ class VeAutotunePageTest {
             JComponent locked = (JComponent) table.prepareRenderer(table.getCellRenderer(0, 2), 0, 2);
             assertTrue(locked.getBorder() instanceof CompoundBorder, "padlock and frame drawn over the cell");
             assertNotNull(locked.getToolTipText(), "the cell's statistics");
-            JComponent other = (JComponent) table.prepareRenderer(table.getCellRenderer(1, 1), 1, 1);
-            assertFalse(other.getBorder() instanceof CompoundBorder && ((CompoundBorder) other.getBorder()).getInsideBorder()
-                .getClass().getSimpleName().equals("Marks"), "other cells are not marked");
 
             JPopupMenu again = pane.cellMenu(cell);
             assertFalse(((JMenuItem) again.getComponent(0)).isEnabled());
@@ -377,6 +374,57 @@ class VeAutotunePageTest {
             }
         }
         return null;
+    }
+
+    @Test
+    void cellsShowAChangeBarAndATuneCountPie() throws Throwable {
+        IniFileModel ini = ini();
+        SwingUtilities.invokeAndWait(() -> {
+            UIContext context = new UIContext();
+            context.setOfflineMode(true);
+            context.setIniFileModelForOffline(ini);
+            context.fireConfigImageChanged(image());
+            VeAutotunePane pane = new VeAutotunePane(context);
+            pane.tick();
+            CalibrationDialogWidget widget = new CalibrationDialogWidget(context);
+            widget.setAutotunePage(() -> pane);
+            widget.update(VeAutotunePage.KEY, ini, image());
+            JTable table = pane.veViewForTests().getTableForTests();
+            // top-right cell (stored 1,1) raised to its limit, top-left (stored 1,0) left alone
+            double start = pane.session.learner().value(1, 1);
+            pane.session.learner().setValues(0, "test", java.util.Collections.singletonMap(new int[]{1, 1},
+                start * (1 + pane.session.learner().totalLimitPercent(1, 1) / 100)));
+
+            java.awt.image.BufferedImage raised = paintCell(table, 0, 2);
+            assertTrue(hasColour(raised, 0x1d9e75, raised.getWidth() - 10, raised.getWidth()), "green bar up on the right");
+            assertTrue(hasColour(raised, 0xc62828, raised.getWidth() - 10, raised.getWidth()), "red cap: at the limit");
+            java.awt.image.BufferedImage untouched = paintCell(table, 0, 1);
+            assertFalse(hasColour(untouched, 0x1d9e75, untouched.getWidth() - 10, untouched.getWidth()), "no change, no bar");
+            assertFalse(hasColour(untouched, 0xd85a30, untouched.getWidth() - 10, untouched.getWidth()));
+        });
+    }
+
+    private static java.awt.image.BufferedImage paintCell(JTable table, int row, int column) {
+        JComponent cell = (JComponent) table.prepareRenderer(table.getCellRenderer(row, column), row, column);
+        cell.setSize(84, 26);
+        java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(84, 26, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = img.createGraphics();
+        cell.paint(g);
+        g.dispose();
+        return img;
+    }
+
+    private static boolean hasColour(java.awt.image.BufferedImage img, int rgb, int fromX, int toX) {
+        for (int x = Math.max(0, fromX); x < Math.min(img.getWidth(), toX); x++) {
+            for (int y = 0; y < img.getHeight(); y++) {
+                int p = img.getRGB(x, y) & 0xffffff;
+                if (Math.abs((p >> 16) - (rgb >> 16)) < 12 && Math.abs(((p >> 8) & 0xff) - ((rgb >> 8) & 0xff)) < 12
+                    && Math.abs((p & 0xff) - (rgb & 0xff)) < 12) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     @Test

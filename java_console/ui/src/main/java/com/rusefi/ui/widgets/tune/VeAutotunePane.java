@@ -1635,6 +1635,11 @@ public final class VeAutotunePane extends JPanel {
                 floatTable ? "any" : Double.toString(quantum), roles.get(Roles.Role.LAMBDA), roles.get(Roles.Role.EGO),
                 map == null ? "-" : map.getLambdaTargetTableName()));
         });
+        JMenuItem autofill = new JMenuItem("Autofill…");
+        autofill.setToolTipText("Estimates cells without data from the tuned ones");
+        autofill.addActionListener(e -> openAutofill());
+        m.add(autofill);
+        m.addSeparator();
         m.add(reload);
         m.add(backup);
         m.add(folder);
@@ -1771,28 +1776,23 @@ public final class VeAutotunePane extends JPanel {
         final CoverageBar bar = new CoverageBar();
         final JLabel coverage = new JLabel();
         final JPanel risks = new JPanel(new GridLayout(0, 1));
-        final JButton autofill = new JButton("Autofill…");
-        final JPanel legend = new JPanel(new GridLayout(0, 1));
+        final JPanel legend = new JPanel(new GridLayout(0, 2, 8, 0));
         final JPanel hints = new JPanel(new GridLayout(0, 1));
         private String lastKey = "";
 
         SidePanel() {
             setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
+            // coverage and the cell counts in one area; Autofill… is in the Table menu
             JPanel cov = box("Tuning coverage");
             cov.add(bar);
             cov.add(coverage);
             cov.add(risks);
-            JPanel af = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 2));
-            af.add(autofill);
-            cov.add(af);
+            cov.add(Box.createVerticalStrut(6));
+            cov.add(legend);
             add(cov);
-            JPanel leg = box("Cells");
-            leg.add(legend);
-            add(leg);
             JPanel h = box("Hints");
             h.add(hints);
             add(h);
-            autofill.addActionListener(e -> openAutofill());
         }
 
         private JPanel box(String title) {

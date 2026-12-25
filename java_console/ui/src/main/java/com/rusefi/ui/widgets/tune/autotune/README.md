@@ -8,8 +8,12 @@ page. Learning pauses while another page or tab shows and continues when you com
 The VE and target tables are Tuning's own table editor: select one or many cells, type, use + − × ÷ =, the wheel,
 Interpolate and Smooth exactly as on the VE page; hand edits are undone with Tuning's undo, and the autotuner takes
 them over as its new values. Right-click cells to lock or unlock them (the autotuner never changes a locked cell,
-you still can), set their authority or allowed area, or revert them. Locked cells have a blue frame with a
-padlock (a corner tab in narrow cells), drifting cells an orange frame; a cell's tooltip shows its statistics. The
+you still can), set their authority or allowed area, or revert them. Each cell shows a tune-count pie on the
+left (empty ring: no data, amber share: samples collected so far, green: tuned; a padlock instead on locked
+cells) and a change bar on the right (up: VE raised, down: lowered since the session start; square-root scale,
+full height and a red cap at the cell's change limit), both only where they fit beside the value. Locked cells
+have a blue frame (a corner tab in narrow cells), drifting cells an orange frame; a cell's tooltip shows its
+statistics. The
 simulator's table shows in the same editor, from a one-table INI kept in memory (`SimulatorVeTable`).
 
 Learned values go to ECU RAM through Tuning's working tune, so Tuning's write mode, undo and autosave apply.
