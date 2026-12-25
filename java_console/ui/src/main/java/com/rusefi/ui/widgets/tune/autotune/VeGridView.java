@@ -292,7 +292,7 @@ public final class VeGridView extends JComponent {
             sb.append("<br>Outside the allowed area");
         }
         DelayTester t = session.delayTester();
-        if (t != null && (t.isTestCell(r, c) || !t.results(r, c).isEmpty())) {
+        if (t != null && (t.isTested(r, c))) {
             sb.append(String.format(Locale.ROOT, "<br>Delay tests: %d", t.results(r, c).size()));
             for (DelayTester.Measurement m : t.results(r, c)) {
                 sb.append(String.format(Locale.ROOT, "<br>&nbsp;%s: %.0f ms + lag %.0f ms", m.type, m.deadTime * 1000, m.lag * 1000));
@@ -381,7 +381,7 @@ public final class VeGridView extends JComponent {
                         g.drawLine(x, y + h, x + w, y);
                     }
                 }
-                if (tester != null && tester.isTestCell(r, c) && (show == Show.DELAY || session.settings().tuneMode != AutotuneSettings.TuneMode.VE)) {
+                if (tester != null && tester.isTested(r, c) && (show == Show.DELAY || session.settings().tuneMode != AutotuneSettings.TuneMode.VE)) {
                     DelayTester.CellState ts = tester.state(r, c, needed);
                     g.setColor(ts == DelayTester.CellState.ENOUGH ? new Color(0x2e7d32) : ts == DelayTester.CellState.SOME ? new Color(0xf9a825) : new Color(0xc62828)); // [tag:fixed_color] status/data colour with the same meaning in every theme
                     g.setStroke(new BasicStroke(2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 1f, new float[]{4, 3}, 0));

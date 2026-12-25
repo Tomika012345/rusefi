@@ -17,7 +17,7 @@ import java.util.Map;
  * [tag:ve_autotune_page] What the autotuner knows about each cell, drawn on Tuning's own table editor:
  * tuning-status colours (or the editor's usual value colours), a padlock and frame on locked cells
  * ("A" when locked automatically), an orange frame on drifting cells, a stroke through cells outside
- * the allowed area, dashed frames on lambda delay test cells, previews in italics, and a tooltip with
+ * the allowed area, dashed frames on cells with lambda delay tests, previews in italics, and a tooltip with
  * the cell's statistics.
  */
 final class VeAutotuneCellMarks implements TuningTableView.CellDecorator {
@@ -92,7 +92,7 @@ final class VeAutotuneCellMarks implements TuningTableView.CellDecorator {
         }
         DelayTester tester = s.delayTester();
         Color testFrame = null;
-        if (tester != null && tester.isTestCell(r, c) && s.settings().tuneMode != AutotuneSettings.TuneMode.VE) {
+        if (tester != null && tester.isTested(r, c) && s.settings().tuneMode != AutotuneSettings.TuneMode.VE) {
             DelayTester.CellState state = tester.state(r, c, s.settings().testsPerCell);
             testFrame = state == DelayTester.CellState.ENOUGH ? TEST_DONE
                 : state == DelayTester.CellState.SOME ? TEST_SOME : TEST_NONE;

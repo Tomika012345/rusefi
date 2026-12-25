@@ -8,7 +8,7 @@ page. Learning pauses while another page or tab shows and continues when you com
 The VE and target tables are Tuning's own table editor: select one or many cells, type, use + − × ÷ =, the wheel,
 Interpolate and Smooth exactly as on the VE page; hand edits are undone with Tuning's undo, and the autotuner takes
 them over as its new values. Right-click cells to lock or unlock them (the autotuner never changes a locked cell,
-you still can), set their authority or allowed area, revert them or make them lambda delay test cells. Locked
+you still can), set their authority or allowed area, or revert them. Locked
 cells have a blue frame with a padlock (a corner tab in narrow cells), drifting cells an orange frame, delay test
 cells a dashed frame; a cell's tooltip shows its statistics. The simulator's table and the lambda delay table,
 which Tuning has no editor for, show in the autotuner's own grid.
@@ -49,12 +49,23 @@ richer-only changes; undo / revert; sessions saved to `~/.rusEFI/autotune` and o
 
 ## Lambda delay
 
-By default the delay is `a + b / (RPM × load)` plus a first-order sensor lag (a = 30 ms, b = 7400, lag 80 ms).
-With `Tune: Lambda delay` or `Both`, test cells (frames on the grid: red none, yellow some, green enough) get short
-enrich steps (+8 % on the 3×3 cells around the point, under a second) and optionally lean steps. Fuel cuts are timed
-passively. Both edges are fitted as first order plus dead time from the 25 % / 75 % crossings. **Build** fills the
-table: bold cells are measured, italic cells come from the fit. You can smooth and edit it, then **Accept** it. The
-step's VE change is always undone. Measured times include the RAM write latency of the connection.
+By default the delay is `a + b / (RPM × load)` plus a first-order sensor lag (a = 30 ms, b = 7400, lag 80 ms):
+the engine cycle and the sensor make up `a`, the exhaust's travel to the sensor `b / (RPM × load)`. At the same
+rpm the load matters most at low rpm (100 ms and more near idle), little above about 3500 rpm.
+
+With `Tune: Lambda delay` or `Both`, pressing Start first asks once per console session whether sudden mixture
+changes are acceptable: each step can make the car bog, surge or jump. Saying no keeps tuning VE only. After that,
+any point you hold steady is tested: once rpm and load stay within 0.4 of a cell for the steady time (twice as long
+below 1500 rpm), the VE of the 3×3 cells around it goes up 8 % for under a second (optionally down at low load), and
+both edges of the wideband's answer are fitted as first order plus dead time from the 25 % / 75 % crossings. A cell
+is tested until it has enough results; fuel cuts are timed passively. Pausing, a filter or moving off the point
+undoes a step at once. Measured times include the RAM write latency of the connection.
+
+After each result the table is rebuilt: a fit of `a + b / (RPM × load)` to all results, plus each tested cell's
+remaining error spread to cells up to about three cells away. Coverage counts tested cells, their neighbours and the
+cells inside the outline of the tested points. Once it reaches 75 % (a tuning setting) the table is filled and used
+at once; later results refill it. **Fill now** fills it earlier, **Smooth** evens out the untested cells, **Reset**
+goes back to the formula and **Clear** deletes the results. In the delay view, bold cells are tested.
 
 ## Autofill
 

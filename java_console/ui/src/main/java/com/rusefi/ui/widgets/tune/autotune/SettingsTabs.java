@@ -88,7 +88,8 @@ final class SettingsTabs {
                 .number("Lean steps within % of target", "stepLeanLambdaWindowPercent", 0, 30, 0.5, null)
                 .check("Time fuel cut events (passive)", "stepFuelCut", "Changes nothing; low-load cells only")
                 .number("Tests per cell", "testsPerCell", 1, 10, 1, null)
-                .number("Number of test cells", "delayTestCellCount", 4, 60, 1, null)
+                .number("Fill the delay table at coverage (%)", "delayFillCoveragePercent", 30, 100, 5,
+                    "Tested cells, their neighbours and the cells between them")
                 .number("Steady before a step (s)", "delaySteadySeconds", 0.2, 5, 0.1, null);
             JLabel noSpark = new JLabel("Spark cut steps are not offered: they leave unburned fuel in the exhaust.");
             noSpark.setForeground(AutotunePalette.muted());

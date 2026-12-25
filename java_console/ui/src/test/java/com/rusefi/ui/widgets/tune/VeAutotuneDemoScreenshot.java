@@ -64,8 +64,7 @@ public class VeAutotuneDemoScreenshot {
                         }
                     }
                 }
-                JButton build = find(pane[0], JButton.class, "Build");
-                build.doClick();
+                // the delay table fills itself once the tested points cover enough of it
             });
             Thread.sleep(300);
             shot(frame[0], new File(out, "autotune_delay.png"));

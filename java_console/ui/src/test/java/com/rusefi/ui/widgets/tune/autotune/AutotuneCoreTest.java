@@ -29,7 +29,7 @@ class AutotuneCoreTest {
             Roles roles = Roles.auto(EngineSimulator.RPM, EngineSimulator.MAP, EngineSimulator.LAMBDA, null,
                 sim.step(0.001, (r, l) -> startVe, 1).keySet());
             session = new AutotuneSession(roles, st, learner, s -> 1.0);
-            tester = new DelayTester(RPM, LOAD, st.delayTestCellCount);
+            tester = new DelayTester(RPM, LOAD);
             session.setDelayTester(tester);
             session.setRunning(true);
         }
@@ -251,9 +251,7 @@ class AutotuneCoreTest {
         }
         rig.learner.setValues(0, "exact", exact);
         rig.sim.setRoute(new double[][]{{3000, 50, 40, 30}, {2200, 40, 40, 25}});
-        rig.tester.chooseCells(0);
-        rig.tester.toggle(3, 3);
-        rig.tester.toggle(2, 2);
+        rig.tester.setArmed(true);
         rig.drive(80);
         DelayTester.Built built = rig.tester.build(st);
         assertTrue(rig.tester.measuredCount() >= 2, "measured " + rig.tester.measuredCount() + ", rejected " + rig.tester.rejectedCount());
@@ -262,6 +260,63 @@ class AutotuneCoreTest {
         assertEquals(0.06, built.lag, 0.03);
         // the step was always undone
         assertFalse(rig.tester.hasOverride());
+    }
+
+    @Test
+    void delayTestNeverStepsWithoutTheDriversOk() {
+        AutotuneSettings st = AutotuneSettings.of(AutotuneSettings.Preset.REFINE);
+        st.tuneMode = AutotuneSettings.TuneMode.LAMBDA_DELAY;
+        Rig rig = new Rig(st, 70, 3);
+        rig.sim.noise = 0.0005;
+        Map<int[], Double> exact = new HashMap<>();
+        for (int r = 0; r < LOAD.length; r++) {
+            for (int c = 0; c < RPM.length; c++) {
+                exact.put(new int[]{r, c}, rig.sim.trueVe(RPM[c], LOAD[r]));
+            }
+        }
+        rig.learner.setValues(0, "exact", exact);
+        rig.sim.setRoute(new double[][]{{3000, 50, 40, 30}});
+        double end = rig.sim.time() + 30;
+        while (rig.sim.time() < end) {
+            Map<String, Double> m = rig.sim.step(0.02, rig::ecuVe, 1.0);
+            rig.session.process(new Sample(rig.sim.time(), m, rig.session.roles()));
+            assertFalse(rig.tester.hasOverride(), "no step before the OK");
+        }
+        assertEquals(0, rig.tester.measuredCount());
+        assertTrue(rig.tester.status().contains("OK"), rig.tester.status());
+    }
+
+    @Test
+    void delayTableFollowsTheCurveAndCountsCellsBetweenTestPoints() {
+        AutotuneSettings st = AutotuneSettings.of(AutotuneSettings.Preset.REFINE);
+        DelayTester tester = new DelayTester(RPM, LOAD);
+        java.util.function.BiFunction<Integer, Integer, Double> truth = (r, c) -> 0.05 + 8000 / (RPM[c] * LOAD[r]);
+        int[][] points = {{1, 1}, {1, 5}, {5, 1}, {5, 5}, {3, 3}};
+        for (int[] p : points) {
+            tester.addResultForTests(p[0], p[1], truth.apply(p[0], p[1]) + (p[0] == 3 ? 0.02 : 0), 0.07);
+        }
+        DelayTester.Built built = tester.build(st);
+        assertEquals(5, built.points);
+        assertEquals(0.05, built.a, 0.02);
+        // tested cells keep their own result
+        assertEquals(truth.apply(3, 3) + 0.02, built.deadTime[3][3], 1e-9);
+        // an untested cell next to the odd one leans its way; one far away follows the curve
+        assertTrue(built.deadTime[3][4] > truth.apply(3, 4), "residual carries to the neighbour");
+        assertEquals(truth.apply(7, 7), built.deadTime[7][7], 0.02);
+        // between the four corners every cell counts; beyond the outline and its neighbours none does
+        for (int r = 1; r <= 5; r++) {
+            for (int c = 1; c <= 5; c++) {
+                assertTrue(built.covered[r][c], r + "," + c);
+            }
+        }
+        assertFalse(built.covered[7][7]);
+        assertFalse(built.covered[0][7]);
+        // the 1..5 square, the corners' neighbours out to 0 and 6, but not the middle of each outer edge
+        // (a full cell outside the outline and next to no tested cell): 49 - 4 of 64 cells
+        assertFalse(built.covered[0][3]);
+        assertTrue(built.covered[0][0]);
+        assertEquals(45 / 64.0, built.coverage, 1e-9);
+        assertEquals(0.07, built.lag, 1e-9);
     }
 
     @Test

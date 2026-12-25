@@ -8,12 +8,22 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Measures how late the wideband sees a fuel change, on chosen test cells of the VE grid.
+ * Measures how late the wideband sees a fuel change wherever the driver holds the engine steady.
+ * <p>
+ * Nothing steps until the driver agreed ({@link #setArmed}): each step changes the mixture suddenly
+ * and the car can bog or jump. Then any cell is a test point: once rpm and load stay within 0.4 of a
+ * cell for the steady time (twice as long below 1500 rpm, where the delay is long and lambda noisier),
+ * a step runs there, until that cell has enough results.
  * <p>
  * Enrich step: VE of the 3×3 cells around the operating point is raised for under a second.
  * Lean step: VE lowered, only at low load and with lambda near target. Fuel cut: passive, times
  * the ECU's own DFCO. Both edges of a step are timed from interpolated 25 % / 75 % crossings and
  * fitted as first order plus dead time. The temporary VE change is always undone, also on abort.
+ * <p>
+ * {@link #build} fills the whole table: a fit of a + b/(rpm × load) to every result (engine cycle and
+ * sensor in a, exhaust travel in b), plus each tested cell's remaining error spread to its neighbours.
+ * Its coverage counts tested cells, cells next to them and cells between them (inside the outline of
+ * the tested points); the session fills the table once that reaches the set share.
  */
 public final class DelayTester {
     public enum StepType {ENRICH, LEAN, FUEL_CUT}
@@ -41,7 +51,9 @@ public final class DelayTester {
     private final int cols;
     private final double[] rpmAxis;
     private final double[] loadAxis;
-    private final boolean[][] testCell;
+    private boolean armed;
+    private double startRowPos;
+    private double startColPos;
     private final List<List<Measurement>> results = new ArrayList<>();
     private final Deque<double[]> lambdaTrace = new ArrayDeque<>();
     private double[][] multiplier;
@@ -66,42 +78,30 @@ public final class DelayTester {
     private int cutCol;
     private String status = "Idle";
 
-    public DelayTester(double[] rpmAxis, double[] loadAxis, int cellCount) {
+    public DelayTester(double[] rpmAxis, double[] loadAxis) {
         this.rpmAxis = rpmAxis;
         this.loadAxis = loadAxis;
         rows = loadAxis.length;
         cols = rpmAxis.length;
-        testCell = new boolean[rows][cols];
         multiplier = Grids.filled(rows, cols, 1);
         for (int i = 0; i < rows * cols; i++) {
             results.add(new ArrayList<>());
         }
-        chooseCells(cellCount);
     }
 
-    /** Spreads about {@code count} test cells over the drivable area, leaving out the full-load row. */
-    public void chooseCells(int count) {
-        for (boolean[] row : testCell) {
-            java.util.Arrays.fill(row, false);
-        }
-        int usableRows = Math.max(1, rows - 1);
-        int perRow = Math.max(1, (int) Math.round(Math.sqrt(count * (double) cols / usableRows)));
-        int rowCount = Math.max(1, Math.min(usableRows, (int) Math.ceil(count / (double) perRow)));
-        for (int i = 0; i < rowCount; i++) {
-            int r = (int) Math.round((i + 0.5) * usableRows / rowCount - 0.5);
-            for (int j = 0; j < perRow; j++) {
-                int c = (int) Math.round((j + 0.5) * cols / perRow - 0.5);
-                testCell[Math.max(0, Math.min(rows - 2 < 0 ? 0 : rows - 2, r))][Math.max(0, Math.min(cols - 1, c))] = true;
-            }
-        }
+    /** Steps may run only after the driver agreed to sudden mixture changes; disarming undoes a step. */
+    public boolean setArmed(boolean armed) {
+        this.armed = armed;
+        return !armed && abort();
     }
 
-    public void toggle(int r, int c) {
-        testCell[r][c] = !testCell[r][c];
+    public boolean isArmed() {
+        return armed;
     }
 
-    public boolean isTestCell(int r, int c) {
-        return testCell[r][c];
+    /** The cell has results, or a step is being prepared or run there. */
+    public boolean isTested(int r, int c) {
+        return !results.get(r * cols + c).isEmpty() || (phase != Phase.IDLE && r == stepRow && c == stepCol);
     }
 
     public List<Measurement> results(int r, int c) {
@@ -193,18 +193,31 @@ public final class DelayTester {
         if (st.tuneMode == AutotuneSettings.TuneMode.VE) {
             return abort();
         }
+        if (!armed) {
+            status = "Waiting for your OK to step the mixture";
+            return abort();
+        }
         double rpm = s.rpm(), load = s.load();
-        int r = (int) Math.round(Grids.position(loadAxis, load));
-        int c = (int) Math.round(Grids.position(rpmAxis, rpm));
+        if (!Double.isFinite(rpm) || !Double.isFinite(load)) {
+            return abort();
+        }
+        double rowPos = Grids.position(loadAxis, load);
+        double colPos = Grids.position(rpmAxis, rpm);
+        int r = (int) Math.round(rowPos);
+        int c = (int) Math.round(colPos);
+        boolean lowRpm = rpm < 1500;
+        double steadySeconds = st.delaySteadySeconds * (lowRpm ? 2 : 1);
         switch (phase) {
             case IDLE:
             case STEADY: {
-                boolean candidate = reason == null && Double.isFinite(rpm) && Double.isFinite(load)
-                    && testCell[r][c] && state(r, c, st.testsPerCell) != CellState.ENOUGH && chooseType(s, st) != null;
-                if (!candidate || (phase == Phase.STEADY && (r != stepRow || c != stepCol))) {
+                boolean done = state(r, c, st.testsPerCell) == CellState.ENOUGH;
+                boolean candidate = reason == null && !done && chooseType(s, st) != null;
+                boolean moved = phase == Phase.STEADY
+                    && (Math.abs(rowPos - startRowPos) > 0.4 || Math.abs(colPos - startColPos) > 0.4);
+                if (!candidate || moved) {
                     phase = Phase.IDLE;
                     steadyStart = Double.NaN;
-                    status = candidate ? "Hold steady" : "Waiting for a test cell";
+                    status = done ? "Tested here: hold another rpm / load" : "Hold rpm and load steady to test";
                     if (!candidate) {
                         return false;
                     }
@@ -212,10 +225,12 @@ public final class DelayTester {
                 if (phase == Phase.IDLE) {
                     phase = Phase.STEADY;
                     steadyStart = t;
+                    startRowPos = rowPos;
+                    startColPos = colPos;
                     stepRow = r;
                     stepCol = c;
                 }
-                if (t - steadyStart >= st.delaySteadySeconds && lambdaNoise(t, st.delaySteadySeconds) < 0.01) {
+                if (t - steadyStart >= steadySeconds && lambdaNoise(t, steadySeconds) < (lowRpm ? 0.02 : 0.01)) {
                     stepType = chooseType(s, st);
                     baseline = meanLambda(t - 0.3, t);
                     double pct = stepType == StepType.ENRICH ? st.stepEnrichPercent : -st.stepLeanPercent;
@@ -234,7 +249,8 @@ public final class DelayTester {
                     status = String.format(Locale.ROOT, "%s step at %.0f rpm / %.0f", stepType == StepType.ENRICH ? "Enrich" : "Lean", rpmAxis[c], loadAxis[r]);
                     return true;
                 }
-                status = "Hold steady";
+                status = String.format(Locale.ROOT, "Holding %.0f rpm / %.0f: %.1f of %.1f s",
+                    rpmAxis[stepCol], loadAxis[stepRow], t - steadyStart, steadySeconds);
                 return false;
             }
             case ON:
@@ -393,22 +409,36 @@ public final class DelayTester {
         }
     }
 
-    /** Built delay table: measured cells use their median, the rest a least-squares fit of a + b/(rpm × load). */
+    /**
+     * A filled delay table: tested cells keep their median, the rest follow the fitted curve plus the
+     * neighbouring cells' remaining error. {@code covered} marks tested cells, cells next to them and
+     * cells between them; {@code coverage} is their share of the table.
+     */
     public static final class Built {
         public final double[][] deadTime;
         public final boolean[][] measured;
+        public final boolean[][] covered;
+        public final double coverage;
+        public final int points;
         public final double a;
         public final double b;
         public final double lag;
 
-        Built(double[][] deadTime, boolean[][] measured, double a, double b, double lag) {
+        Built(double[][] deadTime, boolean[][] measured, boolean[][] covered, double coverage, int points,
+              double a, double b, double lag) {
             this.deadTime = deadTime;
             this.measured = measured;
+            this.covered = covered;
+            this.coverage = coverage;
+            this.points = points;
             this.a = a;
             this.b = b;
             this.lag = lag;
         }
     }
+
+    /** How far, in cells, a tested cell's remaining error carries before the curve alone counts. */
+    static final double RESIDUAL_REACH = 3;
 
     public Built build(AutotuneSettings st) {
         double sx = 0, sy = 0, sxx = 0, sxy = 0;
@@ -435,26 +465,156 @@ public final class DelayTester {
                 b = 0;
                 a = sy / n;
             }
+        } else if (n > 0) {
+            // too few points to fit both: keep the formula's shape, move it onto the results
+            double offset = 0;
+            for (int r = 0; r < rows; r++) {
+                for (int c = 0; c < cols; c++) {
+                    for (Measurement m : results.get(r * cols + c)) {
+                        offset += m.deadTime - (a + b / (Math.max(1, rpmAxis[c]) * Math.max(1, loadAxis[r])));
+                    }
+                }
+            }
+            a += offset / n;
         }
-        double[][] table = new double[rows][cols];
         boolean[][] measured = new boolean[rows][cols];
+        List<double[]> points = new ArrayList<>(); // {row, col, residual}
+        double[][] model = new double[rows][cols];
         for (int r = 0; r < rows; r++) {
             for (int c = 0; c < cols; c++) {
+                model[r][c] = a + b / (Math.max(1, rpmAxis[c]) * Math.max(1, loadAxis[r]));
                 List<Measurement> list = results.get(r * cols + c);
                 if (!list.isEmpty()) {
                     List<Double> d = new ArrayList<>();
                     for (Measurement m : list) {
                         d.add(m.deadTime);
                     }
-                    table[r][c] = median(d);
                     measured[r][c] = true;
-                } else {
-                    table[r][c] = a + b / (Math.max(1, rpmAxis[c]) * Math.max(1, loadAxis[r]));
+                    points.add(new double[]{r, c, median(d) - model[r][c]});
                 }
             }
         }
+        double[][] table = new double[rows][cols];
+        double far = 1 / (RESIDUAL_REACH * RESIDUAL_REACH);
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < cols; c++) {
+                double residual = 0;
+                double weights = far;
+                boolean exact = false;
+                for (double[] p : points) {
+                    double d2 = (p[0] - r) * (p[0] - r) + (p[1] - c) * (p[1] - c);
+                    if (d2 == 0) {
+                        residual = p[2];
+                        exact = true;
+                        break;
+                    }
+                    residual += p[2] / d2;
+                    weights += 1 / d2;
+                }
+                table[r][c] = Math.max(0.01, model[r][c] + (exact ? residual : residual / weights));
+            }
+        }
+        boolean[][] covered = coveredCells(points, rows, cols);
+        int count = 0;
+        for (boolean[] row : covered) {
+            for (boolean v : row) {
+                count += v ? 1 : 0;
+            }
+        }
         double lag = lags.isEmpty() ? st.delayLag : median(lags);
-        return new Built(table, measured, a, b, lag);
+        return new Built(table, measured, covered, count / (double) (rows * cols), points.size(), a, b, lag);
+    }
+
+    /**
+     * Tested cells, their eight neighbours, and cells whose centre lies inside the outline (convex hull)
+     * of the tested cells or within half a cell of it: between test points the table is interpolated,
+     * outside them only extrapolated.
+     */
+    static boolean[][] coveredCells(List<double[]> points, int rows, int cols) {
+        boolean[][] covered = new boolean[rows][cols];
+        for (double[] p : points) {
+            for (int dr = -1; dr <= 1; dr++) {
+                for (int dc = -1; dc <= 1; dc++) {
+                    int r = (int) p[0] + dr, c = (int) p[1] + dc;
+                    if (r >= 0 && c >= 0 && r < rows && c < cols) {
+                        covered[r][c] = true;
+                    }
+                }
+            }
+        }
+        List<double[]> hull = hull(points);
+        if (hull.size() < 2) {
+            return covered;
+        }
+        for (int r = 0; r < rows; r++) {
+            for (int c = 0; c < cols; c++) {
+                if (!covered[r][c] && (inside(hull, r, c) || distanceToOutline(hull, r, c) <= 0.5)) {
+                    covered[r][c] = true;
+                }
+            }
+        }
+        return covered;
+    }
+
+    /** Convex hull of {row, col} points, counter-clockwise (monotone chain). */
+    private static List<double[]> hull(List<double[]> points) {
+        List<double[]> sorted = new ArrayList<>(points);
+        sorted.sort((p, q) -> p[0] != q[0] ? Double.compare(p[0], q[0]) : Double.compare(p[1], q[1]));
+        int n = sorted.size();
+        if (n < 3) {
+            return sorted;
+        }
+        double[][] h = new double[2 * n][];
+        int k = 0;
+        for (double[] p : sorted) {
+            while (k >= 2 && cross(h[k - 2], h[k - 1], p) <= 0) {
+                k--;
+            }
+            h[k++] = p;
+        }
+        for (int i = n - 2, lower = k + 1; i >= 0; i--) {
+            double[] p = sorted.get(i);
+            while (k >= lower && cross(h[k - 2], h[k - 1], p) <= 0) {
+                k--;
+            }
+            h[k++] = p;
+        }
+        List<double[]> out = new ArrayList<>();
+        for (int i = 0; i < k - 1; i++) {
+            out.add(h[i]);
+        }
+        return out;
+    }
+
+    private static double cross(double[] o, double[] a, double[] b) {
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    }
+
+    private static boolean inside(List<double[]> hull, double r, double c) {
+        if (hull.size() < 3) {
+            return false;
+        }
+        double[] point = {r, c};
+        for (int i = 0; i < hull.size(); i++) {
+            if (cross(hull.get(i), hull.get((i + 1) % hull.size()), point) < 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static double distanceToOutline(List<double[]> hull, double r, double c) {
+        double best = Double.POSITIVE_INFINITY;
+        int edges = hull.size() == 2 ? 1 : hull.size();
+        for (int i = 0; i < edges; i++) {
+            double[] p = hull.get(i), q = hull.get((i + 1) % hull.size());
+            double dr = q[0] - p[0], dc = q[1] - p[1];
+            double len2 = dr * dr + dc * dc;
+            double t = len2 == 0 ? 0 : Math.max(0, Math.min(1, ((r - p[0]) * dr + (c - p[1]) * dc) / len2));
+            double er = p[0] + t * dr - r, ec = p[1] + t * dc - c;
+            best = Math.min(best, Math.sqrt(er * er + ec * ec));
+        }
+        return best;
     }
 
     /** Smooths the fitted (not measured) cells of a built table towards their neighbours. */
@@ -487,6 +647,10 @@ public final class DelayTester {
         Collections.sort(s);
         int n = s.size();
         return n == 0 ? Double.NaN : n % 2 == 1 ? s.get(n / 2) : (s.get(n / 2 - 1) + s.get(n / 2)) / 2;
+    }
+
+    void addResultForTests(int r, int c, double deadTime, double lag) {
+        results.get(r * cols + c).add(new Measurement(deadTime, lag, StepType.ENRICH));
     }
 
     public void clearResults() {

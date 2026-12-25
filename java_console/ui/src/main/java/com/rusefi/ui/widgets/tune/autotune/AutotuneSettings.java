@@ -133,7 +133,8 @@ public final class AutotuneSettings {
     public double stepLeanLoadMax = 60;
     public double stepLeanLambdaWindowPercent = 6;
     public int testsPerCell = 3;
-    public int delayTestCellCount = 24;
+    /** The delay table is filled once tested cells, their neighbours and the cells between them cover this share, %. */
+    public double delayFillCoveragePercent = 75;
     public double delaySteadySeconds = 0.8;
 
     // autofill
