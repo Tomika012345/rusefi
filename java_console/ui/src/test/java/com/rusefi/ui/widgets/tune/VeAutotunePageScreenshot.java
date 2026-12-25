@@ -37,7 +37,7 @@ public class VeAutotunePageScreenshot {
         JFrame[] frame = new JFrame[1];
         TuningPane[] tuning = new TuningPane[1];
         SwingUtilities.invokeAndWait(() -> {
-            com.formdev.flatlaf.FlatLightLaf.setup();
+            com.rusefi.ui.basic.UiHelper.configureLaf(Boolean.getBoolean("dark"));
             UIContext uiContext = new UIContext();
             uiContext.iniFileState.setIniFileModelForTest(model);
             AbstractIoStream stream = new AbstractIoStream() {

@@ -20,6 +20,7 @@ public class VeAutotuneDemoScreenshot {
         final VeAutotunePane[] pane = new VeAutotunePane[1];
         final JFrame[] frame = new JFrame[1];
         SwingUtilities.invokeAndWait(() -> {
+            com.rusefi.ui.basic.UiHelper.configureLaf(Boolean.getBoolean("dark"));
             UIContext context = new UIContext();
             context.setOfflineMode(true);
             pane[0] = new VeAutotunePane(context);
@@ -43,9 +44,10 @@ public class VeAutotuneDemoScreenshot {
                 Thread.sleep(60);
             }
         }
+        SwingUtilities.invokeAndWait(() -> delay.setVisible(false));
         Thread.sleep(400);
         shot(frame[0], new File(out, "autotune_live.png"));
-        SwingUtilities.invokeAndWait(() -> delay.toFront());
+        SwingUtilities.invokeAndWait(() -> delay.setVisible(true));
         Thread.sleep(400);
         JTabbedPane methods = find(delay, JTabbedPane.class, null);
         String[] names = {"delay_presets", "delay_calculator"};

@@ -17,12 +17,13 @@ Nothing is burned to flash unless you press **Burn to flash…**.
 
 ## The page and its windows
 
-* **The page**: Start / Pause, status (● LEARNING or why learning is off), what the table shows (VE or target
-  λ/AFR), VE or tuning-status colours, the Table ▾ menu (reload, backup, backups folder, test write, table info),
-  Revert VE and Burn to flash…. Below that: preset, Undo last and the window buttons; a 12 s lambda chart shaded
-  by the reason learning was off, with the autotuner's tiles beside it; the table, whose toolbar adds Lock, Unlock
-  and Lock tuned to the editor's own tools (Δ, interpolate, smooth, rebin); a side panel with coverage, Autofill…,
-  cell counts, risks and hints.
+* **The page**: two rows of equal buttons: Start / Pause, Show (VE or target λ/AFR), colours (tuning status or
+  value), Table ▾ (reload, backup, backups folder, test write, table info), Revert VE, Burn to flash…, Simulator;
+  Undo last, Preset and the window buttons. The autotuner's status (● LEARNING, why learning is off, alarms) is
+  in the card in the top-right corner. Below: a 12 s lambda chart with a translucent area per reason learning was
+  off, the λ (or AFR) vs target and VE error cards beside it in the look of Tuning's gauge strip; the table,
+  whose toolbar adds Lock, Unlock and Lock tuned to the editor's own tools (Δ, interpolate, smooth, rebin); a
+  side panel with coverage, Autofill…, cell counts, risks and hints.
 * **Mapping…**: which output channel plays which role. Saved per firmware signature.
 * **Filters…**: hold-off per condition, thresholds, custom filters such as `clt > 60` (require or block, with a
   hold time) and the INI's own VeAnalyze filters.
@@ -86,6 +87,6 @@ check. The prompts and rich margins follow the handoff document. Tuned and locke
 
 `autotune/` holds the engine (no Swing in the core classes): `AutotuneSession`, `VeLearner`, `ExclusionFilter`,
 `CustomFilter`, `LambdaDelay`, `DelayTester`, `Autofill`, `Coverage`, `ResidualHints`, `Roles`, `AutotuneSettings`,
-`SessionStore`, `EngineSimulator`, plus the views (`VeGridView`, `LambdaChart`, `GaugeRow`, `SettingsTabs`,
+`SessionStore`, `EngineSimulator`, plus the views (`VeGridView`, `LambdaChart`, `SettingsTabs`,
 `AutofillDialog`, `LambdaDelayWindow`, `DelayModel`). The page itself is `../VeAutotunePane.java`. Tests: `AutotuneCoreTest`, and
 `VeAutotuneDemoScreenshot` renders the page and its windows with the simulator.

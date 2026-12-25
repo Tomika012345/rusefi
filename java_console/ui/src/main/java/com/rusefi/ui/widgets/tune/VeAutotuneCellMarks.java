@@ -73,6 +73,11 @@ final class VeAutotuneCellMarks implements TuningTableView.CellDecorator {
                 // shaded by progress: pale to stronger amber
                 fill = VeGridView.mix(LEARNING_LOW, LEARNING_HIGH, (float) l.confidence(r, c));
             }
+            Color table = UIManager.getColor("Table.background");
+            if (table != null && luminance(table) < 0.5) {
+                // dark theme: the status colour as a tint of the dark cell, not a bright pastel
+                fill = VeGridView.mix(table, fill, 0.38f);
+            }
             Color background = selected ? CalibrationColorPalette.selected(fill) : fill;
             cell.setBackground(background);
             cell.setForeground(CalibrationColorPalette.foreground(background));
@@ -106,6 +111,10 @@ final class VeAutotuneCellMarks implements TuningTableView.CellDecorator {
 
     private static String inner(String html) {
         return html.replaceFirst("(?i)^<html>", "").replaceFirst("(?i)</html>$", "");
+    }
+
+    private static double luminance(Color c) {
+        return (0.299 * c.getRed() + 0.587 * c.getGreen() + 0.114 * c.getBlue()) / 255;
     }
 
     private static int decimals(String text) {

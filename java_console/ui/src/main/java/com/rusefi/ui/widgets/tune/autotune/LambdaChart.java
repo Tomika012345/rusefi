@@ -65,23 +65,27 @@ public final class LambdaChart extends JComponent {
         hi += pad;
         int left = 40, right = w - 6, top = 6, bottom = h - 6;
 
-        // shading per reason
+        // [tag:autotune_chart_shading] one translucent area per stretch with the same reason, and a thin
+        // stronger edge along the bottom to tell reasons apart; spans, not per-sample bars, so no stripes
         Set<ExclusionFilter.Reason> seen = EnumSet.noneOf(ExclusionFilter.Reason.class);
-        for (int i = 0; i < pts.size() - 1; i++) {
-            AutotuneSession.Point p = pts.get(i), q = pts.get(i + 1);
-            if (p.reason != null) {
-                int x0 = x(p.time, tStart, left, right), x1 = x(q.time, tStart, left, right);
-                Color c = p.reason.colour;
-                g.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), 70));
+        int i = 0;
+        while (i < pts.size() - 1) {
+            ExclusionFilter.Reason reason = pts.get(i).reason;
+            int j = i;
+            while (j < pts.size() - 1 && pts.get(j + 1).reason == reason) {
+                j++;
+            }
+            if (reason != null) {
+                int x0 = x(pts.get(i).time, tStart, left, right);
+                int x1 = x(pts.get(Math.min(j + 1, pts.size() - 1)).time, tStart, left, right);
+                Color c = reason.colour;
+                g.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), 34));
                 g.fillRect(x0, top, Math.max(1, x1 - x0), bottom - top);
-                seen.add(p.reason);
+                g.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), 150));
+                g.fillRect(x0, bottom - 3, Math.max(1, x1 - x0), 3);
+                seen.add(reason);
             }
-            if (!p.delayStep && q.delayStep) {
-                int xs = x(q.time, tStart, left, right);
-                g.setColor(new Color(0x00897b)); // [tag:fixed_color] status/data colour with the same meaning in every theme
-                g.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 1f, new float[]{3, 3}, 0));
-                g.drawLine(xs, top, xs, bottom);
-            }
+            i = j + 1;
         }
         g.setStroke(new BasicStroke(1f));
 
@@ -109,8 +113,10 @@ public final class LambdaChart extends JComponent {
         lx += 52;
         for (ExclusionFilter.Reason r : seen) {
             Color c = r.colour;
-            g.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), 160));
+            g.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), 60));
             g.fillRect(lx, ly - 8, 9, 9);
+            g.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), 150));
+            g.fillRect(lx, ly - 2, 9, 3);
             g.setColor(AutotunePalette.muted());
             g.drawString(r.label, lx + 12, ly);
             lx += 18 + g.getFontMetrics().stringWidth(r.label);
