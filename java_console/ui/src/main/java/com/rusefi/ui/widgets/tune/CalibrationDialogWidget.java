@@ -78,6 +78,7 @@ public class CalibrationDialogWidget {
     private JPanel pageHeader;
     /** [tag:page_detach_button] Set when the page can be detached into a window of its own. */
     private JButton detachButton;
+    private Supplier<VeAutotunePane> autotunePage;
     /** [tag:settings_summary_line] Opens the page where a summarized setting is edited. */
     private SettingsSummaryLine.SettingOpener settingOpener = SettingsSummaryLine.SettingOpener.NONE;
     private final List<Runnable> triggerImageUpdaters = new ArrayList<>();
@@ -725,6 +726,9 @@ public class CalibrationDialogWidget {
     }
 
     private String pageTitle(IniFileModel ini, String pageKey) {
+        if (VeAutotunePage.isKey(pageKey)) {
+            return VeAutotunePage.NAME;
+        }
         if (pageTitles == null || ini == null || pageKey == null) {
             return null;
         }
@@ -969,6 +973,9 @@ public class CalibrationDialogWidget {
     }
 
     public void update(String key, IniFileModel iniFileModel, ConfigurationImage ci) {
+        if (refreshAutotunePage(key, iniFileModel, ci)) {
+            return;
+        }
         fieldHighlight.clear();
         currentKey = key;
         currentIniFileModel = iniFileModel;
@@ -989,7 +996,9 @@ public class CalibrationDialogWidget {
         contentPane.removeAll();
         pageToolbar = null;
         workingImage = ci != null ? ci.clone() : null;
-        if (key != null) {
+        if (key != null && VeAutotunePage.isKey(key)) {
+            showAutotunePage(key, iniFileModel);
+        } else if (key != null) {
             DialogModel dialog = iniFileModel.getDialogs().get(key);
             if (dialog != null) {
                 update(dialog, iniFileModel, ci);
@@ -1563,6 +1572,72 @@ public class CalibrationDialogWidget {
             case "east":  return BorderLayout.EAST;
             default:      return BorderLayout.CENTER;
         }
+    }
+
+    /** [tag:ve_autotune_page] Supplies the one autotuner, which keeps its session while other pages show. */
+    public void setAutotunePage(Supplier<VeAutotunePane> autotunePage) {
+        this.autotunePage = autotunePage;
+    }
+
+    /**
+     * [tag:ve_autotune_page] The autotuner writes cells every half second, and each write redraws the page.
+     * While its page shows, the new tune is copied into the page's working image and the tables re-read in
+     * place, so the selection, a value being typed and the autotuner's own controls stay as they were.
+     *
+     * @return whether the page was refreshed in place
+     */
+    private boolean refreshAutotunePage(String key, IniFileModel ini, ConfigurationImage ci) {
+        if (!VeAutotunePage.isKey(key) || !key.equals(currentKey) || autotunePage == null || ci == null
+            || workingImage == null || ini != currentIniFileModel || ci.getSize() != workingImage.getSize()) {
+            return false;
+        }
+        VeAutotunePane pane = autotunePage.get();
+        if (pane == null || !SwingUtilities.isDescendingFrom(pane, contentPane)
+            || !pane.showsTables(VeAutotunePane.tableIds(pane, ini, ci))) {
+            return false;
+        }
+        System.arraycopy(ci.getContent(), 0, workingImage.getContent(), 0, ci.getSize());
+        for (TuningTableView view : tableViews) {
+            view.refreshValues();
+        }
+        refreshUnburnedMarks();
+        onViewChanged.run();
+        return true;
+    }
+
+    private void showAutotunePage(String key, IniFileModel ini) {
+        VeAutotunePane pane = autotunePage == null ? null : autotunePage.get();
+        JPanel body = preparePageHelp(contentPane, null, ini, key);
+        if (pane == null || workingImage == null) {
+            body.add(new JLabel("Connect to the ECU or load a tune to use the VE autotuner"));
+            return;
+        }
+        viewportPane.fillWidth = true;
+        Runnable notifyEdit = () -> { if (onConfigChange != null) onConfigChange.accept(workingImage); };
+        String[] ids = VeAutotunePane.tableIds(pane, ini, workingImage);
+        TuningTableView ve = null;
+        TuningTableView target = null;
+        JComponent veContent = null;
+        JComponent targetContent = null;
+        TableModel veTable = ids[0] == null ? null : TablePages.find(ini, ids[0]);
+        if (veTable != null) {
+            veContent = createTableView(ini, veTable, notifyEdit, false);
+            ve = tableViews.isEmpty() ? null : tableViews.get(tableViews.size() - 1);
+        }
+        TableModel targetTable = ids[1] == null ? null : TablePages.find(ini, ids[1]);
+        if (targetTable != null) {
+            int before = tableViews.size();
+            targetContent = createTableView(ini, targetTable, notifyEdit, false);
+            target = tableViews.size() > before ? tableViews.get(tableViews.size() - 1) : null;
+        }
+        pane.attachTables(ids, ve, veContent, target, targetContent,
+            () -> SwingUtilities.invokeLater(() -> {
+                if (key.equals(currentKey) && SwingUtilities.isDescendingFrom(pane, contentPane)) {
+                    update(key, ini, workingImage);
+                }
+            }));
+        body.setLayout(new FillHeight.Column(body));
+        body.add(growsWithWindow(pane));
     }
 
     private void showVeGeneratorPanel(IniFileModel ini) {

@@ -261,13 +261,16 @@ public final class VeGridView extends JComponent {
         if (rc == null) {
             return null;
         }
-        int r = rc[0], c = rc[1];
+        return cellTooltip(session, rc[0], rc[1], preview.get(key(rc[0], rc[1])), plusMinus);
+    }
+
+    /** The cell's tooltip: position, VE against the session start, status, statistics, delay tests. */
+    public static String cellTooltip(AutotuneSession session, int r, int c, Double p, double[][] plusMinus) {
         VeLearner l = session.learner();
         StringBuilder sb = new StringBuilder("<html>");
         sb.append(String.format(Locale.ROOT, "<b>%.0f rpm / %.0f load</b><br>", l.rpmAxis[c], l.loadAxis[r]));
         sb.append(String.format(Locale.ROOT, "VE %.2f (start %.2f, %+.1f %%)<br>", l.value(r, c), l.original(r, c),
             (l.value(r, c) / l.original(r, c) - 1) * 100));
-        Double p = preview.get(key(r, c));
         if (p != null) {
             sb.append(String.format(Locale.ROOT, "<i>Preview %.2f</i>", p));
             if (plusMinus != null && Double.isFinite(plusMinus[r][c])) {
@@ -436,7 +439,7 @@ public final class VeGridView extends JComponent {
         g.dispose();
     }
 
-    private static Color mix(Color a, Color b, float k) {
+    public static Color mix(Color a, Color b, float k) {
         k = Math.max(0, Math.min(1, k));
         return new Color( // [tag:fixed_color] status/data colour with the same meaning in every theme
             Math.round(a.getRed() + (b.getRed() - a.getRed()) * k),

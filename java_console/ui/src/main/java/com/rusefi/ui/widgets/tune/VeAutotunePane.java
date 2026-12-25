@@ -27,6 +27,12 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * VE autotuner: corrects the VE table from the wideband and the target lambda table while you drive.
  * <p>
+ * [tag:ve_autotune_page] A page of the Tuning tab: {@link CalibrationDialogWidget} shows it in the plot area
+ * and hands it Tuning's own table editors for the VE and target tables, so cells are selected, adjusted and
+ * undone like on any table page; this pane adds its marks ({@link VeAutotuneCellMarks}) and a right-click
+ * menu (lock, authority, smoothing, delay test cells). The pane outlives the page: the session pauses
+ * while another page or tab shows and continues when the page comes back.
+ * <p>
  * Tabs: Live &amp; Autotune, Mapping, Filters, Tuning settings, Log. Learned values are written to ECU RAM
  * through Tuning's working tune (so Tuning's write mode, undo and autosave apply); burning to flash is
  * always an explicit action. Without an ECU, the built-in simulator can drive a demo session.
@@ -57,13 +63,43 @@ public final class VeAutotunePane extends JPanel {
     private final JButton undoMinute = new JButton("Undo last minute");
     private final JButton smoothSel = new JButton("Smooth selection…");
 
+    /** The simulator's table and the lambda delay table, which Tuning has no editor for. */
     final VeGridView grid = new VeGridView();
+    /** Tuning's editors for the VE and target tables, or the grid above: one card shows. */
+    private final CardLayout tableCards = new CardLayout();
+    private final JPanel tableSlot = new JPanel(tableCards);
+    private final VeAutotuneCellMarks marks = new VeAutotuneCellMarks();
+    private TuningTableView veView;
+    private TuningTableView targetView;
+    private boolean hasVeCard;
+    private boolean hasTargetCard;
+    private String[] shownIds;
+    private Runnable rebuildPage;
+    private double[][] targetValues;
+    private long lastTargetCheckMs;
     private final LambdaChart chart = new LambdaChart();
     private final LambdaChart.Lights lights = new LambdaChart.Lights();
     private final GaugeRow gauges = new GaugeRow();
     private final SidePanel side = new SidePanel();
     private final JTextArea log = new JTextArea();
-    private final JTabbedPane tabs = new JTabbedPane();
+    /**
+     * As tall as the tab showing, not the tallest: the page fills the plot area's height like a table page,
+     * and the long settings tabs scroll the page only while they show.
+     */
+    private final JTabbedPane tabs = new JTabbedPane() {
+        @Override
+        public Dimension getPreferredSize() {
+            Dimension all = super.getPreferredSize();
+            Component shown = getSelectedComponent();
+            if (isPreferredSizeSet() || shown == null || getTabCount() == 0) {
+                return all;
+            }
+            Rectangle tab = getBoundsAt(0);
+            Insets insets = getInsets();
+            int header = (tab == null ? 30 : tab.height) + insets.top + insets.bottom + 6;
+            return new Dimension(all.width, Math.min(all.height, shown.getPreferredSize().height + header));
+        }
+    };
     private final SettingsTabsAccess settingsTabs;
 
     private final javax.swing.Timer timer = new javax.swing.Timer(TICK_MS, e -> tick());
@@ -116,19 +152,28 @@ public final class VeAutotunePane extends JPanel {
         log.setEditable(false);
         log.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
         tabs.addTab("Log", new JScrollPane(log));
+        tabs.addChangeListener(e -> revalidate());
         add(tabs);
         settingsTabs.load(settings, new Roles(), Collections.emptySet());
 
         addHierarchyListener(e -> {
             if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0) {
                 if (isShowing()) {
-                    tick();
-                    timer.start();
+                    if (!timer.isRunning()) {
+                        tick();
+                        timer.start();
+                    }
                 } else {
-                    timer.stop();
-                    pause();
-                    unsubscribe();
-                    saveSession();
+                    // the page is rebuilt by taking the pane out and putting it back in one event:
+                    // only pause when it is still hidden afterwards
+                    SwingUtilities.invokeLater(() -> {
+                        if (!isShowing() && timer.isRunning()) {
+                            timer.stop();
+                            pause();
+                            unsubscribe();
+                            saveSession();
+                        }
+                    });
                 }
             }
         });
@@ -171,13 +216,15 @@ public final class VeAutotunePane extends JPanel {
         chartRow.add(lights, BorderLayout.EAST);
         chartRow.setPreferredSize(new Dimension(600, 130));
 
-        JPanel upper = new JPanel(new BorderLayout(0, 6));
-        upper.add(gauges, BorderLayout.NORTH);
+        // the autotuner's own tiles beside the chart, so the table keeps the page's height
+        JPanel upper = new JPanel(new BorderLayout(6, 0));
         upper.add(chartRow, BorderLayout.CENTER);
+        upper.add(gauges, BorderLayout.EAST);
 
         JPanel centre = new JPanel(new BorderLayout(0, 6));
         centre.add(upper, BorderLayout.NORTH);
-        centre.add(grid, BorderLayout.CENTER);
+        tableSlot.add(grid, "grid");
+        centre.add(tableSlot, BorderLayout.CENTER);
 
         JScrollPane sideScroll = new JScrollPane(side, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         sideScroll.setPreferredSize(new Dimension(290, 400));
@@ -200,9 +247,14 @@ public final class VeAutotunePane extends JPanel {
         });
         showBox.addActionListener(e -> {
             grid.setShow((VeGridView.Show) showBox.getSelectedItem());
+            showTableCard();
             side.refreshDelayButtons();
         });
-        coloursBox.addActionListener(e -> grid.setColours((VeGridView.Colours) coloursBox.getSelectedItem()));
+        coloursBox.addActionListener(e -> {
+            grid.setColours((VeGridView.Colours) coloursBox.getSelectedItem());
+            marks.setStatusColours(coloursBox.getSelectedItem() == VeGridView.Colours.TUNING);
+            repaintTables();
+        });
         coloursBox.setSelectedItem(VeGridView.Colours.TUNING);
         tableBox.addActionListener(e -> {
             if (!configuring && tableBox.getSelectedIndex() >= 0 && tableBox.getSelectedIndex() < maps.size()
@@ -225,6 +277,7 @@ public final class VeAutotunePane extends JPanel {
             } else {
                 stopDemo();
             }
+            showTableCard();
         });
         presetBox.addActionListener(e -> {
             if (configuring) {
@@ -253,7 +306,7 @@ public final class VeAutotunePane extends JPanel {
                 logLine("Undid " + n + " changes from the last minute");
             }
         });
-        smoothSel.addActionListener(e -> smoothDialog(grid.selection()));
+        smoothSel.addActionListener(e -> smoothDialog(selection()));
 
         grid.setActions(new VeGridView.Actions() {
             @Override
@@ -304,6 +357,7 @@ public final class VeAutotunePane extends JPanel {
             configure(image);
         } else if (session != null && image != null) {
             checkExternalChange(image);
+            checkTargetChange(image);
         }
         if (session == null) {
             return;
@@ -370,7 +424,7 @@ public final class VeAutotunePane extends JPanel {
         }
         lastPaintMs = t;
         updateStatus();
-        grid.repaint();
+        repaintTables();
         chart.repaint();
         lights.update(session == null ? Collections.emptySet() : session.filter().activeConditions());
         side.refresh();
@@ -514,6 +568,153 @@ public final class VeAutotunePane extends JPanel {
         return v;
     }
 
+    /** The target table was edited (on this page or elsewhere): the learner aims for the new values. */
+    private void checkTargetChange(ConfigurationImage image) {
+        long t = System.currentTimeMillis();
+        if (targetGrid == null || targetValues == null || t - lastTargetCheckMs < 1000) {
+            return;
+        }
+        lastTargetCheckMs = t;
+        double[][] now;
+        try {
+            now = read(targetGrid.field, image);
+        } catch (RuntimeException e) {
+            return;
+        }
+        if (now.length != targetValues.length || now[0].length != targetValues[0].length) {
+            return;
+        }
+        boolean changed = false;
+        for (int r = 0; r < now.length; r++) {
+            for (int c = 0; c < now[0].length; c++) {
+                if (now[r][c] != targetValues[r][c]) {
+                    targetValues[r][c] = now[r][c];
+                    changed = true;
+                }
+            }
+        }
+        if (changed) {
+            logLine("Target table changed; learning towards the new targets");
+        }
+    }
+
+    // ------------------------------------------------------------------ page and tables
+
+    /**
+     * {VE table, target table} the page shows: the map being tuned, else the INI's first VE analysis map
+     * that is active in {@code image}, else its first; nulls without any.
+     */
+    static String[] tableIds(VeAutotunePane pane, IniFileModel ini, ConfigurationImage image) {
+        if (pane != null && pane.map != null && pane.ini == ini && pane.simulator == null) {
+            return new String[]{pane.map.getTableName(), pane.map.getLambdaTargetTableName()};
+        }
+        List<VeAnalyzeMap> all = ini == null ? null : ini.getVeAnalyzeMaps();
+        if (all == null || all.isEmpty()) {
+            return new String[]{null, null};
+        }
+        VeAnalyzeMap chosen = all.get(0);
+        for (VeAnalyzeMap m : all) {
+            try {
+                if (image != null && Boolean.TRUE.equals(ExpressionEvaluator.evaluateBooleanExpression(m.getActiveCondition(), ini, image))) {
+                    chosen = m;
+                    break;
+                }
+            } catch (RuntimeException ignored) {
+                // a condition the evaluator cannot read keeps the first map
+            }
+        }
+        return new String[]{chosen.getTableName(), chosen.getLambdaTargetTableName()};
+    }
+
+    TuningTableView veViewForTests() {
+        return veView;
+    }
+
+    boolean showsTables(String[] ids) {
+        return shownIds != null && Arrays.equals(shownIds, ids);
+    }
+
+    /**
+     * Takes the page's table editors: the VE table gets the autotuner's marks and cell menu. Either may be
+     * null (no such table); then the autotuner's own grid shows instead.
+     *
+     * @param rebuild redraws the page, for when the autotuner moves to another table
+     */
+    void attachTables(String[] ids, TuningTableView ve, JComponent veContent, TuningTableView target,
+                      JComponent targetContent, Runnable rebuild) {
+        if (hasVeCard || hasTargetCard) {
+            tableSlot.removeAll();
+            tableSlot.add(grid, "grid");
+        }
+        shownIds = ids.clone();
+        rebuildPage = rebuild;
+        veView = veContent == null ? null : ve;
+        targetView = targetContent == null ? null : target;
+        hasVeCard = veView != null;
+        hasTargetCard = targetView != null;
+        if (hasVeCard) {
+            veView.setCellDecorator(marks);
+            veView.setCellMenu(this::cellMenu);
+            tableSlot.add(veContent, "ve");
+        }
+        if (hasTargetCard) {
+            tableSlot.add(targetContent, "target");
+        }
+        showTableCard();
+    }
+
+    /** VE and target show in Tuning's editors; the simulator and the delay table in the autotuner's grid. */
+    private void showTableCard() {
+        VeGridView.Show show = (VeGridView.Show) showBox.getSelectedItem();
+        String card = "grid";
+        if (!demo.isSelected()) {
+            if (show == VeGridView.Show.VE && hasVeCard) {
+                card = "ve";
+            } else if (show == VeGridView.Show.TARGET && hasTargetCard) {
+                card = "target";
+            }
+        }
+        tableCards.show(tableSlot, card);
+        tableSlot.revalidate();
+        tableSlot.repaint();
+    }
+
+    private boolean editorShown() {
+        return hasVeCard && !demo.isSelected() && showBox.getSelectedItem() == VeGridView.Show.VE;
+    }
+
+    /** The selected cells, {row, column} of the VE table, in whichever view shows it. */
+    List<int[]> selection() {
+        return editorShown() ? veView.getSelectedStoredCells() : grid.selection();
+    }
+
+    private void selectAll() {
+        if (editorShown()) {
+            veView.selectAllCells();
+        } else {
+            grid.selectAll();
+        }
+    }
+
+    private void setPreview(Map<int[], Double> values, double[][] plusMinus) {
+        grid.setPreview(values, plusMinus);
+        marks.setPreview(values, plusMinus);
+        repaintTables();
+    }
+
+    private void setGridSession(AutotuneSession s, double[][] target) {
+        grid.setSession(s, target);
+        marks.setSession(s);
+        repaintTables();
+    }
+
+    private void repaintTables() {
+        grid.repaint();
+        if (veView != null) {
+            veView.repaintCells();
+        }
+    }
+
     // ------------------------------------------------------------------ configure
 
     private void configure(ConfigurationImage image) {
@@ -524,7 +725,7 @@ public final class VeAutotunePane extends JPanel {
             tableBox.removeAllItems();
             if (ini == null || image == null) {
                 status.setText("Waiting for a tune");
-                grid.setSession(null, null);
+                setGridSession(null, null);
                 return;
             }
             Set<String> seen = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
@@ -536,7 +737,7 @@ public final class VeAutotunePane extends JPanel {
             }
             if (maps.isEmpty()) {
                 status.setText("No active VE analysis maps in this tune");
-                grid.setSession(null, null);
+                setGridSession(null, null);
                 return;
             }
             for (VeAnalyzeMap m : maps) {
@@ -582,6 +783,7 @@ public final class VeAutotunePane extends JPanel {
             VeLearner learner = new VeLearner(rpmAxis, loadAxis, values, vmin, vmax, settings);
             double[] tx = toArray(target.x), ty = toArray(target.y);
             double[][] tv = toGrid(target.values);
+            targetValues = tv;
             String txc = target.xChannel, tyc = target.yChannel;
             AutotuneSession.TargetLookup lookup = s -> {
                 double x = s.named(txc), y = s.named(tyc);
@@ -601,7 +803,7 @@ public final class VeAutotunePane extends JPanel {
                         / (r.isLambdaAfr() ? 14.7 : 1);
                 }
             }
-            grid.setSession(session, targetShown);
+            setGridSession(session, targetShown);
             chart.setSession(session);
             gauges.configure(ini, r, session);
             settingsTabs.load(settings, r, channels);
@@ -615,9 +817,13 @@ public final class VeAutotunePane extends JPanel {
             status.setText(missing.isEmpty() ? "Ready" : "Map these signals first: " + missing);
             logLine("Opened " + ve.title + " (" + rpmAxis.length + "×" + loadAxis.length + "), lambda " + m.getLambdaChannel()
                 + ", target " + m.getLambdaTargetTableName());
+            if (rebuildPage != null && shownIds != null
+                && !showsTables(new String[]{m.getTableName(), m.getLambdaTargetTableName()})) {
+                rebuildPage.run();
+            }
         } catch (RuntimeException ex) {
             session = null;
-            grid.setSession(null, null);
+            setGridSession(null, null);
             status.setText("VE autotune unavailable — " + ex.getMessage());
         }
         unsubscribe();
@@ -812,7 +1018,7 @@ public final class VeAutotunePane extends JPanel {
                     EngineSimulator.PW, EngineSimulator.VBATT, EngineSimulator.IAT));
             session = new AutotuneSession(roles, s, l, x -> 1.0);
             session.setDelayTester(new DelayTester(rpm, load, s.delayTestCellCount));
-            grid.setSession(session, com.rusefi.ui.widgets.tune.autotune.Grids.filled(16, 16, 1.0));
+            setGridSession(session, com.rusefi.ui.widgets.tune.autotune.Grids.filled(16, 16, 1.0));
             chart.setSession(session);
             gauges.configure(null, roles, session);
             settingsTabs.load(s, roles, new HashSet<>(roles.all().values()));
@@ -1026,7 +1232,7 @@ public final class VeAutotunePane extends JPanel {
         return m;
     }
 
-    private JPopupMenu cellMenu(List<int[]> sel) {
+    JPopupMenu cellMenu(List<int[]> sel) {
         JPopupMenu m = new JPopupMenu();
         if (session == null || sel.isEmpty()) {
             return m;
@@ -1037,6 +1243,32 @@ public final class VeAutotunePane extends JPanel {
             add(m, "Delay test cell on/off", () -> sel.forEach(rc -> session.delayTester().toggle(rc[0], rc[1])));
             return m;
         }
+        boolean anyLocked = false;
+        boolean anyUnlocked = false;
+        for (int[] rc : sel) {
+            if (l.isLocked(rc[0], rc[1])) {
+                anyLocked = true;
+            } else {
+                anyUnlocked = true;
+            }
+        }
+        String cells = sel.size() == 1 ? "cell" : sel.size() + " cells";
+        JMenuItem lockItem = new JMenuItem("Lock " + cells);
+        lockItem.setToolTipText("The autotuner never changes locked cells; you still can");
+        lockItem.setEnabled(anyUnlocked);
+        lockItem.addActionListener(e -> {
+            l.setLocked(sel, true);
+            repaintTables();
+        });
+        m.add(lockItem);
+        JMenuItem unlockItem = new JMenuItem("Unlock " + cells);
+        unlockItem.setEnabled(anyLocked);
+        unlockItem.addActionListener(e -> {
+            l.setLocked(sel, false);
+            repaintTables();
+        });
+        m.add(unlockItem);
+        m.addSeparator();
         add(m, "Set value…", () -> setValueDialog(sel));
         add(m, "Change by %…", () -> {
             String s = JOptionPane.showInputDialog(this, "Change by %", "2");
@@ -1048,8 +1280,6 @@ public final class VeAutotunePane extends JPanel {
         add(m, "Interpolate selection", () -> l.setValues(now(), "Interpolate", l.interpolateSelection(sel)));
         add(m, "Smooth…", () -> smoothDialog(sel));
         m.addSeparator();
-        add(m, "Lock", () -> l.setLocked(sel, true));
-        add(m, "Unlock", () -> l.setLocked(sel, false));
         add(m, "Authority…", () -> {
             String s = JOptionPane.showInputDialog(this, "Authority for these cells, % of the normal limits (0 = never change)", "100");
             Double p = parse(s);
@@ -1110,18 +1340,18 @@ public final class VeAutotunePane extends JPanel {
             return;
         }
         if (sel.isEmpty()) {
-            grid.selectAll();
-            sel = grid.selection();
+            selectAll();
+            sel = selection();
         }
         List<int[]> cells = sel;
         JSlider amount = new JSlider(0, 100, 40);
         amount.setMajorTickSpacing(25);
         amount.setPaintTicks(true);
-        amount.addChangeListener(e -> grid.setPreview(session.learner().smooth(cells, amount.getValue() / 100.0), null));
-        grid.setPreview(session.learner().smooth(cells, 0.4), null);
+        amount.addChangeListener(e -> setPreview(session.learner().smooth(cells, amount.getValue() / 100.0), null));
+        setPreview(session.learner().smooth(cells, 0.4), null);
         int choice = JOptionPane.showConfirmDialog(this, new Object[]{"Smoothing amount (preview on the grid)", amount},
             "Smooth selection", JOptionPane.OK_CANCEL_OPTION);
-        grid.setPreview(null, null);
+        setPreview(null, null);
         if (choice == JOptionPane.OK_OPTION) {
             session.learner().setValues(now(), "Smooth", session.learner().smooth(cells, amount.getValue() / 100.0));
         }
@@ -1143,7 +1373,7 @@ public final class VeAutotunePane extends JPanel {
                 delayBuilt.deadTime[rc[0]][rc[1]] = v / 1000;
                 delayBuilt.measured[rc[0]][rc[1]] = true;
             }
-            grid.repaint();
+            repaintTables();
         }
     }
 
@@ -1164,7 +1394,7 @@ public final class VeAutotunePane extends JPanel {
         final JPanel hints = new JPanel(new GridLayout(0, 1));
         final JLabel stats = new JLabel();
         final JLabel selection = new JLabel();
-        final JPanel delayButtons = new JPanel(new FlowLayout(FlowLayout.LEADING, 4, 2));
+        final JPanel delayButtons = new JPanel(new GridLayout(0, 3, 4, 2));
         final JButton lock = new JButton("Lock");
         final JButton unlock = new JButton("Unlock");
         final JButton lockTuned = new JButton("Lock tuned");
@@ -1209,12 +1439,12 @@ public final class VeAutotunePane extends JPanel {
             autofill.addActionListener(e -> openAutofill());
             lock.addActionListener(e -> {
                 if (session != null) {
-                    session.learner().setLocked(grid.selection(), true);
+                    session.learner().setLocked(selection(), true);
                 }
             });
             unlock.addActionListener(e -> {
                 if (session != null) {
-                    session.learner().setLocked(grid.selection(), false);
+                    session.learner().setLocked(selection(), false);
                 }
             });
             lockTuned.addActionListener(e -> {
@@ -1264,7 +1494,7 @@ public final class VeAutotunePane extends JPanel {
             coverage.setText(String.format(Locale.ROOT, "<html><div style='width:230px'>%.0f %% of cells tuned<br>%.0f %% of driving time in tuned cells%s</div></html>",
                 cov.tunedCellShare * 100, cov.tunedTimeShare * 100,
                 acc == null ? "" : String.format(Locale.ROOT, "<br>Autofill accuracy ± %.1f %%", acc)));
-            String key = cov.risks.size() + "|" + cov.counts + "|" + session.hints().hints() + "|" + grid.selection().size();
+            String key = cov.risks.size() + "|" + cov.counts + "|" + session.hints().hints() + "|" + selection().size();
             if (!key.equals(lastKey)) {
                 lastKey = key;
                 risks.removeAll();
@@ -1299,7 +1529,7 @@ public final class VeAutotunePane extends JPanel {
                 session.delay().usesTable() ? "measured table" : String.format(Locale.ROOT, "%.0f ms + %.0f/(rpm×load) s, lag %.0f ms",
                     settings.delayA * 1000, settings.delayB, settings.delayLag * 1000),
                 t == null ? "" : String.format(Locale.ROOT, "<br>Delay tests %d, rejected %d", t.measuredCount(), t.rejectedCount())) + "</div></html>");
-            List<int[]> sel = grid.selection();
+            List<int[]> sel = selection();
             if (sel.isEmpty()) {
                 selection.setText("Click or drag on the grid");
             } else {
@@ -1325,7 +1555,7 @@ public final class VeAutotunePane extends JPanel {
                 case "Smooth":
                     if (delayBuilt != null) {
                         DelayTester.smooth(delayBuilt);
-                        grid.repaint();
+                        repaintTables();
                     }
                     break;
                 case "Accept":
@@ -1374,20 +1604,20 @@ public final class VeAutotunePane extends JPanel {
                 return null;
             }
         };
-        AutofillDialog.open(SwingUtilities.getWindowAncestor(this), session, grid.selection(), tuneValue, new AutofillDialog.Host() {
+        AutofillDialog.open(SwingUtilities.getWindowAncestor(this), session, selection(), tuneValue, new AutofillDialog.Host() {
             public void preview(Autofill.Result r) {
-                grid.setPreview(r.values, r.plusMinus);
+                setPreview(r.values, r.plusMinus);
             }
 
             public void accept(Autofill.Result r) {
                 Autofill.accept(session.learner(), r, now());
-                grid.setPreview(null, null);
+                setPreview(null, null);
                 lastAutofillAccuracy = Double.isFinite(r.insideError) ? r.insideError : null;
                 logLine("Autofill filled " + r.values.size() + " cells (undoable)");
             }
 
             public void clearPreview() {
-                grid.setPreview(null, null);
+                setPreview(null, null);
             }
 
             public void setAutoUpdate(Autofill.Options o, boolean on) {

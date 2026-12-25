@@ -1,7 +1,17 @@
 # VE autotune
 
-The console's **VE Autotune** tab corrects the VE table from the wideband and the target lambda table while you
-drive. It is aimed at tuning VE from scratch and works from any INI with a `[VeAnalyze]` map.
+The **VE Autotune** page of the Tuning tab corrects the VE table from the wideband and the target lambda table
+while you drive. It is aimed at tuning VE from scratch and works from any INI with a `[VeAnalyze]` map. The menu
+lists the page right after the page that shows the tuned VE table, and it opens in the plot area like any other
+page. Learning pauses while another page or tab shows and continues when you come back.
+
+The VE and target tables are Tuning's own table editor: select one or many cells, type, use + − × ÷ =, the wheel,
+Interpolate and Smooth exactly as on the VE page; hand edits are undone with Tuning's undo, and the autotuner takes
+them over as its new values. Right-click cells to lock or unlock them (the autotuner never changes a locked cell,
+you still can), set their authority or allowed area, revert them or make them lambda delay test cells. Locked
+cells have a blue frame with a padlock (a corner tab in narrow cells), drifting cells an orange frame, delay test
+cells a dashed frame; a cell's tooltip shows its statistics. The simulator's table and the lambda delay table,
+which Tuning has no editor for, show in the autotuner's own grid.
 
 Learned values go to ECU RAM through Tuning's working tune, so Tuning's write mode, undo and autosave apply.
 Nothing is burned to flash unless you press **Burn to flash…**.
@@ -11,9 +21,10 @@ Nothing is burned to flash unless you press **Burn to flash…**.
 * **Live & Autotune**: Start / Pause, status (● LEARNING, ● DELAY TEST or why learning is off), what the grid shows
   (VE, target λ/AFR, lambda delay in ms), VE or tuning-status colours, the Table ▾ menu (reload, backup, backups
   folder, test write, table info), Revert VE and Burn to flash…. Below that: preset, `Tune: VE | Lambda delay | Both`,
-  Undo last, Undo last minute and Smooth selection…; a row of gauges (click one to change it); a 12 s lambda chart
-  shaded by the reason learning was off; the VE grid; a side panel with coverage, Autofill…, cell counts, risks,
-  hints, stats and Lock / Unlock / Lock tuned.
+  Undo last, Undo last minute and Smooth selection…; a 12 s lambda chart shaded by the reason learning was off,
+  with the autotuner's tiles beside it (λ vs target, VE error, status, tuned cells; click one to change it); the
+  table; a side panel with coverage, Autofill…, cell counts, risks, hints, stats and Lock / Unlock / Lock tuned.
+  RPM, load and TPS show on Tuning's gauge strip and as the table's live dot.
 * **Mapping**: which output channel plays which role. Saved per firmware signature.
 * **Filters**: hold-off per condition, thresholds, custom filters such as `clt > 60` (require or block, with a
   hold time) and the INI's own VeAnalyze filters.

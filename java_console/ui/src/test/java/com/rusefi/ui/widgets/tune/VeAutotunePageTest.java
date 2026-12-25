@@ -1,0 +1,171 @@
+package com.rusefi.ui.widgets.tune;
+
+import com.opensr5.ConfigurationImage;
+import com.opensr5.ini.IniFileMetaInfo;
+import com.opensr5.ini.IniFileModel;
+import com.opensr5.ini.SubMenuModel;
+import com.rusefi.core.preferences.storage.Node;
+import com.rusefi.ini.reader.IniFileReaderUtil;
+import com.rusefi.ui.UIContext;
+import org.junit.jupiter.api.Test;
+
+import javax.swing.*;
+import javax.swing.border.CompoundBorder;
+import javax.swing.tree.DefaultMutableTreeNode;
+import java.awt.*;
+import java.io.ByteArrayInputStream;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/** [tag:ve_autotune_page] The autotuner as a Tuning page, on Tuning's own table editor. */
+class VeAutotunePageTest {
+    private static IniFileModel ini() throws Throwable {
+        String text = "signature = \"test\"\n[Constants]\npage = 1\n"
+            + "rpmBins = array, U08, 0, [2], \"\", 1, 0, 0, 255, 0\n"
+            + "loadBins = array, U08, 2, [2], \"\", 1, 0, 0, 255, 0\n"
+            + "ve = array, U08, 4, [2x2], \"\", 1, 0, 0, 200, 0\n"
+            + "lambda = array, U08, 8, [2x2], \"\", 0.01, 0, 0, 2, 2\n"
+            + "[Menu]\nmenu = \"Fuel\"\n"
+            + "subMenu = veTbl, \"VE\"\n"
+            + "subMenu = lambdaTbl, \"Target\"\n"
+            + "[TableEditor]\n" + table("ve") + table("lambda")
+            + "[VeAnalyze]\nveAnalyzeMap = veTbl, lambdaTbl, afr1, ego1, { 1 }\n";
+        IniFileMetaInfo meta = mock(IniFileMetaInfo.class);
+        when(meta.getnPages()).thenReturn(1);
+        when(meta.getPageSize(0)).thenReturn(13);
+        when(meta.getSignature()).thenReturn("test");
+        return IniFileReaderUtil.readIniFile(IniFileReaderUtil.read(
+            new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8))), "", meta);
+    }
+
+    private static String table(String name) {
+        return "table = " + name + "Tbl, map, \"" + name + "\", 1\nxBins = rpmBins, rpm\nyBins = loadBins, load"
+            + "\nzBins = " + name + "\n";
+    }
+
+    private static ConfigurationImage image() {
+        // rpm 10 20, load 30 50, VE [load30: 60 70][load50: 80 90], lambda 1.00
+        return new ConfigurationImage(new byte[]{10, 20, 30, 50, 60, 70, 80, 90, 100, 100, 100, 100, 0},
+            ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Test
+    void menuPutsTheAutotunerRightAfterThePageWithTheVeTable() throws Throwable {
+        IniFileModel ini = ini();
+        SwingUtilities.invokeAndWait(() -> {
+            SettingsMenuTree tree = new SettingsMenuTree(() -> ini, null, VeAutotunePage::addToMenu);
+            DefaultMutableTreeNode fuel = (DefaultMutableTreeNode) tree.getRoot().getChildAt(0);
+            assertEquals(3, fuel.getChildCount());
+            assertEquals("veTbl", key(fuel, 0));
+            assertEquals(VeAutotunePage.KEY, key(fuel, 1));
+            assertEquals("lambdaTbl", key(fuel, 2));
+            VeAutotunePage.addToMenu(tree.getRoot(), ini);
+            assertEquals(3, fuel.getChildCount(), "added once");
+        });
+    }
+
+    private static String key(DefaultMutableTreeNode parent, int index) {
+        return ((SubMenuModel) ((DefaultMutableTreeNode) parent.getChildAt(index)).getUserObject()).getKey();
+    }
+
+    @Test
+    void pageShowsTheTableEditorAndAutotuneWritesKeepTheSelection() throws Throwable {
+        IniFileModel ini = ini();
+        SwingUtilities.invokeAndWait(() -> {
+            UIContext context = new UIContext();
+            context.setOfflineMode(true);
+            context.setIniFileModelForOffline(ini);
+            context.fireConfigImageChanged(image());
+            VeAutotunePane pane = new VeAutotunePane(context);
+            pane.tick();
+            assertNotNull(pane.session);
+
+            CalibrationDialogWidget widget = new CalibrationDialogWidget(context);
+            widget.setAutotunePage(() -> pane);
+            widget.update(VeAutotunePage.KEY, ini, image());
+            assertTrue(SwingUtilities.isDescendingFrom(pane, widget.getContentPane()), "shown in the plot area");
+            TuningTableView view = pane.veViewForTests();
+            assertNotNull(view, "Tuning's table editor shows the VE table");
+            JTable table = view.getTableForTests();
+            assertEquals("90", table.getValueAt(0, 2).toString(), "high load on top, as on the VE page");
+
+            // the top-right cell is load 50 / rpm 20: stored row 1, column 1
+            table.changeSelection(0, 2, false, false);
+            table.changeSelection(1, 2, false, true);
+            List<int[]> selected = view.getSelectedStoredCells();
+            assertEquals(2, selected.size());
+            assertArrayEquals(new int[]{1, 1}, selected.get(0));
+            assertArrayEquals(new int[]{0, 1}, selected.get(1));
+
+            // what an autotune write does: Tuning redraws the page from the edited tune
+            ConfigurationImage written = image();
+            written.getContent()[7] = 95;
+            widget.update(VeAutotunePage.KEY, ini, written);
+            assertSame(table, pane.veViewForTests().getTableForTests(), "refreshed in place, not rebuilt");
+            assertEquals("95", table.getValueAt(0, 2).toString());
+            assertEquals(2, view.getSelectedStoredCells().size(), "the selection stays");
+            assertEquals(95, widget.getWorkingImage().getContent()[7]);
+        });
+    }
+
+    @Test
+    void rightClickMenuLocksCellsAndTheEditorMarksThem() throws Throwable {
+        IniFileModel ini = ini();
+        SwingUtilities.invokeAndWait(() -> {
+            UIContext context = new UIContext();
+            context.setOfflineMode(true);
+            context.setIniFileModelForOffline(ini);
+            context.fireConfigImageChanged(image());
+            VeAutotunePane pane = new VeAutotunePane(context);
+            pane.tick();
+            CalibrationDialogWidget widget = new CalibrationDialogWidget(context);
+            widget.setAutotunePage(() -> pane);
+            widget.update(VeAutotunePage.KEY, ini, image());
+            JTable table = pane.veViewForTests().getTableForTests();
+
+            List<int[]> cell = Collections.singletonList(new int[]{1, 1});
+            JPopupMenu menu = pane.cellMenu(cell);
+            JMenuItem lock = (JMenuItem) menu.getComponent(0);
+            assertEquals("Lock cell", lock.getText());
+            assertTrue(lock.isEnabled());
+            assertFalse(((JMenuItem) menu.getComponent(1)).isEnabled(), "nothing to unlock yet");
+            lock.doClick();
+            assertTrue(pane.session.learner().isLocked(1, 1));
+
+            JComponent locked = (JComponent) table.prepareRenderer(table.getCellRenderer(0, 2), 0, 2);
+            assertTrue(locked.getBorder() instanceof CompoundBorder, "padlock and frame drawn over the cell");
+            assertNotNull(locked.getToolTipText(), "the cell's statistics");
+            JComponent other = (JComponent) table.prepareRenderer(table.getCellRenderer(1, 1), 1, 1);
+            assertFalse(other.getBorder() instanceof CompoundBorder && ((CompoundBorder) other.getBorder()).getInsideBorder()
+                .getClass().getSimpleName().equals("Marks"), "other cells are not marked");
+
+            JPopupMenu again = pane.cellMenu(cell);
+            assertFalse(((JMenuItem) again.getComponent(0)).isEnabled());
+            ((JMenuItem) again.getComponent(1)).doClick();
+            assertFalse(pane.session.learner().isLocked(1, 1));
+        });
+    }
+
+    @Test
+    void storedCellsFollowTheShownOrientation() throws Throwable {
+        IniFileModel ini = ini();
+        SwingUtilities.invokeAndWait(() -> {
+            Node orientation = new Node();
+            TuningTableView plain = new TuningTableView("VE", false, orientation);
+            plain.displayTable(ini, "veTbl", image());
+            assertArrayEquals(new int[]{1, 0}, plain.toStoredCell(0, 1), "top row is the highest load");
+            assertNull(plain.toStoredCell(0, 0), "axis cells are not table cells");
+
+            orientation.getChild("veTbl").setBoolProperty("flip_xy", true);
+            TuningTableView flipped = new TuningTableView("VE", false, orientation);
+            flipped.displayTable(ini, "veTbl", image());
+            assertArrayEquals(new int[]{0, 1}, flipped.toStoredCell(0, 1), "rows are rpm once flipped");
+        });
+    }
+}

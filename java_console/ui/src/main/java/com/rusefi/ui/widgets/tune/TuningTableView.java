@@ -214,6 +214,18 @@ public class TuningTableView {
     /** Δ and its + − × ÷ = buttons and keys, remembered per table beside the orientation options. */
     private final DeltaControls delta = new DeltaControls(this::applyDeltaOperation);
     private Runnable onUndoBoundary = () -> { };
+    /** Marks drawn over value cells by a page that shows extra state per cell; null draws none. */
+    private CellDecorator cellDecorator;
+    /** The menu a right-click on a value cell opens, for the selected cells; null opens none. */
+    private Function<java.util.List<int[]>, JPopupMenu> cellMenu;
+
+    /**
+     * Draws a page's own marks on a value cell after the grid rendered it. Rows and columns are the
+     * stored table's (the INI array's order), whatever axis flip or inversion the grid shows.
+     */
+    public interface CellDecorator {
+        void decorate(JLabel cell, int storedRow, int storedColumn, boolean selected);
+    }
 
 
     public TuningTableView(String title) {
@@ -1477,6 +1489,10 @@ public class TuningTableView {
             commitPendingEntry();
             int row = table.rowAtPoint(e.getPoint());
             int col = table.columnAtPoint(e.getPoint());
+            if (cellMenu != null && SwingUtilities.isRightMouseButton(e)) {
+                showCellMenu(e, row, col);
+                return;
+            }
             if (row != -1 && col != -1) {
                 if (table.isCellSelected(row, col)) {
                     // If cell is already selected, we want to keep selection as is
@@ -1490,6 +1506,25 @@ public class TuningTableView {
                     }
                 }
             }
+        }
+    }
+
+    /** A right-click on a value cell outside the selection selects that cell, then opens the menu. */
+    private void showCellMenu(MouseEvent e, int row, int col) {
+        e.consume();
+        if (row < 0 || col < 1 || !(table.getModel() instanceof TuningTableModel)) {
+            return;
+        }
+        if (!finishCellEdit(true)) {
+            return;
+        }
+        if (!table.isCellSelected(row, col)) {
+            table.changeSelection(row, col, false, false);
+        }
+        table.requestFocusInWindow();
+        JPopupMenu menu = cellMenu.apply(getSelectedStoredCells());
+        if (menu != null && menu.getComponentCount() > 0) {
+            menu.show(table, e.getX(), e.getY());
         }
     }
 
@@ -2867,6 +2902,103 @@ public class TuningTableView {
         return content;
     }
 
+    public void setCellDecorator(CellDecorator cellDecorator) {
+        this.cellDecorator = cellDecorator;
+        table.repaint();
+    }
+
+    /** Right-clicking a value cell opens this menu for the selected cells (stored rows and columns). */
+    public void setCellMenu(Function<java.util.List<int[]>, JPopupMenu> cellMenu) {
+        this.cellMenu = cellMenu;
+    }
+
+    /** Repaints the grid, e.g. after the state a {@link CellDecorator} draws changed. */
+    public void repaintCells() {
+        table.repaint();
+    }
+
+    /** The selected value cells as {stored row, stored column}, in the INI array's order. */
+    public java.util.List<int[]> getSelectedStoredCells() {
+        java.util.List<int[]> cells = new java.util.ArrayList<>();
+        if (!(table.getModel() instanceof TuningTableModel)) {
+            return cells;
+        }
+        for (int row : table.getSelectedRows()) {
+            for (int column : table.getSelectedColumns()) {
+                if (column > 0 && table.isCellSelected(row, column)) {
+                    int[] stored = toStoredCell(row, column);
+                    if (stored != null) {
+                        cells.add(stored);
+                    }
+                }
+            }
+        }
+        return cells;
+    }
+
+    /** Selects every value cell. */
+    public void selectAllCells() {
+        if (table.getRowCount() > 0 && table.getColumnCount() > 1) {
+            table.setRowSelectionInterval(0, table.getRowCount() - 1);
+            table.setColumnSelectionInterval(1, table.getColumnCount() - 1);
+        }
+    }
+
+    /**
+     * {stored row, stored column} of a grid cell, undoing the shown axis flip and inversions;
+     * null for an axis cell or one outside the table.
+     */
+    int[] toStoredCell(int viewRow, int viewColumn) {
+        if (!(table.getModel() instanceof TuningTableModel) || viewColumn < 1) {
+            return null;
+        }
+        Double[][] data = ((TuningTableModel) table.getModel()).data;
+        int rows = data.length;
+        if (rows == 0 || viewRow < 0 || viewRow >= rows || viewColumn - 1 >= data[0].length) {
+            return null;
+        }
+        int columns = data[0].length;
+        int orientedRow = rows - 1 - viewRow;
+        int orientedColumn = viewColumn - 1;
+        int y = invertY ? rows - 1 - orientedRow : orientedRow;
+        int x = invertX ? columns - 1 - orientedColumn : orientedColumn;
+        return flipAxes ? new int[]{x, y} : new int[]{y, x};
+    }
+
+    /**
+     * Reads the values again from the image the grid edits, after something else changed them (an
+     * autotuner writing cells). Unlike {@link #reloadFromImage()} it keeps the selection, a value being
+     * typed and the axis values, and does nothing when no value changed.
+     */
+    public void refreshValues() {
+        if (!(table.getModel() instanceof TuningTableModel) || imageTarget == null || zBinsField == null) {
+            return;
+        }
+        TuningTableModel model = (TuningTableModel) table.getModel();
+        Double[][] fresh = orientData(ConfigurationImageGetterSetter.getArrayValues(zBinsField, imageTarget));
+        if (fresh.length != model.data.length || fresh.length == 0 || fresh[0].length != model.data[0].length) {
+            reloadFromImage();
+            return;
+        }
+        boolean changed = false;
+        for (int row = 0; row < fresh.length; row++) {
+            for (int column = 0; column < fresh[row].length; column++) {
+                if (!java.util.Objects.equals(fresh[row][column], model.data[row][column])) {
+                    model.data[row][column] = fresh[row][column];
+                    changed = true;
+                }
+            }
+        }
+        if (!changed) {
+            return;
+        }
+        calculateMinMax(model.data);
+        // rows updated, not data changed: a full change would clear the selection
+        model.fireTableRowsUpdated(0, model.getRowCount() - 1);
+        updateSurfaces(model.data, model.xBins, model.yBins);
+        refreshUnburnedMarks();
+    }
+
     static class TuningTableModel extends AbstractTableModel {
         final Double[][] data;
         final Double[] xBins;
@@ -2985,6 +3117,9 @@ public class TuningTableView {
 
         @Override
         public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
+            // the renderer is shared by every cell: drop what the last cell's marks set
+            setIcon(null);
+            setToolTipText(null);
             Component c = renderCell(table, value, isSelected, hasFocus, row, column);
             // [tag:unburned_marks] after the renderer set its own border for this cell
             UnburnedCellMark.apply(c, String.valueOf(value), burnedCellText(row, column), ramCellText(row, column),
@@ -2993,6 +3128,12 @@ public class TuningTableView {
                 // [tag:pending_selection_entry] the typed number, in italics until it is accepted
                 setText(selectionInput);
                 setFont(table.getFont().deriveFont(Font.ITALIC));
+            }
+            if (cellDecorator != null && column > 0) {
+                int[] stored = toStoredCell(row, column);
+                if (stored != null) {
+                    cellDecorator.decorate(this, stored[0], stored[1], isSelected);
+                }
             }
             return c;
         }

@@ -579,6 +579,16 @@ fresh JVM so earlier tests cannot hide lazy-loading failures.
 
 ### VE Autotune
 
+The autotuner is a Tuning page that the INI does not declare (`VeAutotunePage.KEY`, added to the menu by
+`VeAutotunePage.addToMenu` after the page holding the first `veAnalyzeMap` table). `CalibrationDialogWidget`
+builds the page with its normal `createTableView` editors and hands them to the one `VeAutotunePane`, which
+`TuningPane` owns. Every autotune write goes through `TuningPane.applyEdit`, which redraws the shown page: for
+this page `refreshAutotunePage` copies the new tune into the page's working image and calls
+`TuningTableView.refreshValues`, so the selection and a value being typed survive. A full rebuild there would
+also take the pane out of the hierarchy; the pane only pauses when it is still hidden one event later.
+`TuningTableView.CellDecorator` and `setCellMenu` work in stored (INI array) rows and columns, whatever axis
+flip or inversion the grid shows.
+
 The active INI maps can share a target table while using distinct measured mixture and EGO
 channels. The VE and target load axes can also follow different output channels. Evaluate
 array scale expressions against the same tune as the live readings. The default array

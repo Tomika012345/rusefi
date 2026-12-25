@@ -19,6 +19,7 @@ import com.rusefi.ui.widgets.SegmentedControl;
 import com.rusefi.ui.widgets.StatusPanel;
 import com.rusefi.ui.widgets.tune.CalibrationDialogWidget;
 import com.rusefi.ui.widgets.tune.CalibrationPanelWorkspace;
+import com.rusefi.ui.widgets.tune.VeAutotunePane;
 import com.rusefi.ui.widgets.tune.IndicatorStrip;
 import com.rusefi.ui.widgets.tune.PinoutLink;
 import com.rusefi.ui.widgets.tune.RestorePointsWindow;
@@ -70,6 +71,7 @@ public class TuningPane {
     /** The settings menu and the work area; which one is left follows View > Tuning settings menu. */
     private final SideMenuSplit menuSplit;
     private final JSplitPane splitPane;
+    private VeAutotunePane autotune;
     private StripDragLayer dragUi;
     /** This tab's copies of the strips, as the windows of detached strips see them. */
     private final StripWindows.Host indicatorsHost = new StripWindows.Host() {
@@ -178,6 +180,13 @@ public class TuningPane {
             config == null ? null : config.getChild(CalibrationPanelWorkspace.CONFIG_KEY),
             config == null ? null : config.getChild("table_orientation"));
         right = workspace.getPrimary();
+        // [tag:ve_autotune_page] one autotuner for the Tuning tab, made when its page first opens
+        right.setAutotunePage(() -> {
+            if (autotune == null) {
+                autotune = new VeAutotunePane(uiContext);
+            }
+            return autotune;
+        });
 
         ConfigurationImage baseline = initialBaseline;
         BinaryProtocol initialBp = uiContext.getBinaryProtocol();

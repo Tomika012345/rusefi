@@ -45,7 +45,8 @@ public class MainMenuTreeWidget {
     public MainMenuTreeWidget(UIContext uiContext) {
         this.uiContext = uiContext;
         // todo: do we fail if UI is re-launchd? with tuning tab active?
-        menuTree = new SettingsMenuTree(uiContext.iniFileState::getIniFileModel);
+        // [tag:ve_autotune_page]
+        menuTree = new SettingsMenuTree(uiContext.iniFileState::getIniFileModel, null, VeAutotunePage::addToMenu);
         tree = menuTree.getTree();
         menuTree.setOnSelectedRowClicked(this::handleSelection);
         tree.addTreeSelectionListener(e -> {

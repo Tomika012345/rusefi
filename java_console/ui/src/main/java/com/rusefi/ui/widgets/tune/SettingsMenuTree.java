@@ -46,6 +46,7 @@ public class SettingsMenuTree {
     private final Supplier<IniFileModel> iniSupplier;
     /** Pages to show, or null for every page of the INI menus. */
     private final Predicate<SubMenuModel> include;
+    private final java.util.function.BiConsumer<DefaultMutableTreeNode, IniFileModel> extraPages;
     private int keyboardNavigationDirection;
     private boolean keyboardChildNavigation;
     private Consumer<TreePath> onSelectedRowClicked;
@@ -104,8 +105,18 @@ public class SettingsMenuTree {
      *                separators left at either end or next to each other. Null shows the menus as they are.
      */
     public SettingsMenuTree(Supplier<IniFileModel> iniSupplier, Predicate<SubMenuModel> include) {
+        this(iniSupplier, include, null);
+    }
+
+    /**
+     * @param extraPages adds pages the INI does not declare to the filled tree (its root and the INI);
+     *                   null adds none
+     */
+    public SettingsMenuTree(Supplier<IniFileModel> iniSupplier, Predicate<SubMenuModel> include,
+                            java.util.function.BiConsumer<DefaultMutableTreeNode, IniFileModel> extraPages) {
         this.iniSupplier = iniSupplier;
         this.include = include;
+        this.extraPages = extraPages;
         IniFileModel model = iniSupplier.get();
         if (model != null) {
             populate(model);
@@ -580,6 +591,9 @@ public class SettingsMenuTree {
         }
         if (include != null) {
             prune(root);
+        }
+        if (extraPages != null) {
+            extraPages.accept(root, model);
         }
     }
 

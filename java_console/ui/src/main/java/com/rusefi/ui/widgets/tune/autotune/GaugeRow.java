@@ -34,6 +34,8 @@ public final class GaugeRow extends JPanel {
     public static final String AT_VE_ERROR = "@VE error";
     public static final String AT_STATUS = "@Autotune status";
     public static final String AT_COVERAGE = "@Tuned cells";
+    /** Saved gauge sets; renamed when the defaults dropped RPM, load and TPS, so older sets start over. */
+    private static final String SPECS_KEY = "specs.v2";
 
     static final class Spec {
         String channel;
@@ -134,7 +136,7 @@ public final class GaugeRow extends JPanel {
 
     private void load() {
         specs.clear();
-        String saved = prefs().get("specs", null);
+        String saved = prefs().get(SPECS_KEY, null);
         if (saved != null) {
             for (String s : saved.split("\n")) {
                 Spec x = Spec.decode(s);
@@ -160,18 +162,17 @@ public final class GaugeRow extends JPanel {
         for (Spec s : specs) {
             sb.append(s.encode()).append('\n');
         }
-        prefs().put("specs", sb.toString());
+        prefs().put(SPECS_KEY, sb.toString());
         prefs().put("recent", String.join("\n", recent));
     }
 
     private void defaults() {
         specs.clear();
+        // RPM, load and TPS show on Tuning's gauge strip and as the table's live dot
         specs.add(auto(AT_LAMBDA_VS_TARGET, Style.LAMBDA_VS_TARGET));
-        specs.add(channelSpec(roles == null ? null : roles.get(Roles.Role.RPM), "RPM", Style.ARC));
-        specs.add(channelSpec(roles == null ? null : roles.get(Roles.Role.LOAD), "Load", Style.BAR));
-        specs.add(channelSpec(roles == null ? null : roles.get(Roles.Role.TPS), "TPS", Style.BAR));
         specs.add(auto(AT_VE_ERROR, Style.DIGITAL));
         specs.add(auto(AT_STATUS, Style.STATUS));
+        specs.add(auto(AT_COVERAGE, Style.DIGITAL));
         specs.removeIf(Objects::isNull);
     }
 
@@ -256,6 +257,8 @@ public final class GaugeRow extends JPanel {
             tiles.add(t);
             add(t);
         }
+        // as wide as its tiles: the row sits beside the lambda chart
+        setPreferredSize(new Dimension(Math.max(1, specs.size()) * 110, 104));
         revalidate();
         repaint();
         channelsChanged.run();
