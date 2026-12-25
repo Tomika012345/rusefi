@@ -196,6 +196,26 @@ class AutotuneCoreTest {
         assertNull(check(f, roles, st, t += 1, 0, 1.02));
     }
 
+    @Test
+    void switchedOffConditionNeverStopsLearningAndIsSaved() {
+        AutotuneSettings st = new AutotuneSettings();
+        st.disabledConditions.add(ExclusionFilter.Reason.FUEL_CUT);
+        st.disabledConditions.add(ExclusionFilter.Reason.FUEL_CUT_RECOVERY);
+        Roles roles = Roles.auto("rpm", "map", "lambda", null, java.util.Arrays.asList("dfcoActive", "TPSValue", "coolant"));
+        ExclusionFilter f = new ExclusionFilter();
+        assertNull(check(f, roles, st, 10, 1, 1.0), "fuel cut switched off");
+        assertFalse(f.activeConditions().contains(ExclusionFilter.Reason.FUEL_CUT), "and not shown as active");
+        assertNull(check(f, roles, st, 10.1, 0, 1.4), "nor its recovery");
+        // still switched on: the lambda range check
+        assertEquals(ExclusionFilter.Reason.LAMBDA_RANGE, check(f, roles, st, 10.2, 0, 2.5));
+
+        AutotuneSettings copy = st.copy();
+        assertEquals(st.disabledConditions, copy.disabledConditions);
+        AutotuneSettings loaded = SettingsStore.fromJson(SettingsStore.toJson(st));
+        assertEquals(st.disabledConditions, loaded.disabledConditions);
+        assertTrue(loaded.isConditionEnabled(ExclusionFilter.Reason.SHIFT));
+    }
+
     private static ExclusionFilter.Reason check(ExclusionFilter f, Roles roles, AutotuneSettings st, double t, double dfco, double lambda) {
         Map<String, Double> m = new HashMap<>();
         m.put("rpm", 2500.0);

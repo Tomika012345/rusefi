@@ -1624,12 +1624,7 @@ public class CalibrationDialogWidget {
             veContent = createTableView(ini, veTable, notifyEdit, false);
             ve = tableViews.isEmpty() ? null : tableViews.get(tableViews.size() - 1);
         }
-        TableModel targetTable = ids[1] == null ? null : TablePages.find(ini, ids[1]);
-        if (targetTable != null) {
-            int before = tableViews.size();
-            targetContent = createTableView(ini, targetTable, notifyEdit, false);
-            target = tableViews.size() > before ? tableViews.get(tableViews.size() - 1) : null;
-        }
+        // the target table is a page of its own; the autotune page shows only the VE table
         pane.attachTables(ids, ve, veContent, target, targetContent,
             () -> SwingUtilities.invokeLater(() -> {
                 if (key.equals(currentKey) && SwingUtilities.isDescendingFrom(pane, contentPane)) {

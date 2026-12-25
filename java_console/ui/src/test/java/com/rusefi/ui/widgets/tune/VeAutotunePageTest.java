@@ -225,7 +225,8 @@ class VeAutotunePageTest {
 
             java.util.List<String> page = new java.util.ArrayList<>();
             collectTexts(pane, page);
-            for (String gone : new String[]{"Undo last minute", "Smooth selection…", "Stats", "Selection"}) {
+            for (String gone : new String[]{"Undo last minute", "Undo last", "Smooth selection…", "Stats", "Selection",
+                "VE table", "Target λ / AFR", "Autotune status"}) {
                 assertFalse(page.contains(gone), gone);
             }
 
@@ -235,6 +236,40 @@ class VeAutotunePageTest {
             assertTrue(pane.session.learner().isLocked(1, 1));
             button(view.getContent(), "Unlock").doClick();
             assertFalse(pane.session.learner().isLocked(1, 1));
+        });
+    }
+
+    @Test
+    void mixtureFollowsTheTunesAfrOrLambdaChoice() throws Throwable {
+        // the same tune with useLambdaOnInterface: AFR (0) at byte 12
+        String text = "signature = \"test\"\n[Constants]\npage = 1\n"
+            + "rpmBins = array, U08, 0, [2], \"\", 1, 0, 0, 255, 0\n"
+            + "loadBins = array, U08, 2, [2], \"\", 1, 0, 0, 255, 0\n"
+            + "ve = array, U08, 4, [2x2], \"\", 1, 0, 0, 200, 0\n"
+            + "lambda = array, U08, 8, [2x2], \"\", 0.01, 0, 0, 2, 2\n"
+            + "useLambdaOnInterface = bits, U08, 12, [2:2], \"AFR\", \"Lambda\"\n"
+            + "[TableEditor]\n" + table("ve") + table("lambda")
+            + "[VeAnalyze]\nveAnalyzeMap = veTbl, lambdaTbl, afr1, ego1, { 1 }\n";
+        IniFileMetaInfo meta = mock(IniFileMetaInfo.class);
+        when(meta.getnPages()).thenReturn(1);
+        when(meta.getPageSize(0)).thenReturn(13);
+        when(meta.getSignature()).thenReturn("test");
+        IniFileModel ini = IniFileReaderUtil.readIniFile(IniFileReaderUtil.read(
+            new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8))), "", meta);
+        SwingUtilities.invokeAndWait(() -> {
+            UIContext context = new UIContext();
+            context.setOfflineMode(true);
+            context.setIniFileModelForOffline(ini);
+            context.fireConfigImageChanged(image());
+            VeAutotunePane pane = new VeAutotunePane(context);
+            pane.tick();
+            assertTrue(pane.chartForTests().mixtureReadoutForTests().startsWith("AFR"), pane.chartForTests().mixtureReadoutForTests());
+            ConfigurationImage lambda = image();
+            lambda.getContent()[12] = 4;
+            context.fireConfigImageChanged(lambda);
+            pane.resetMixtureUnitCheckForTests();
+            pane.tick();
+            assertTrue(pane.chartForTests().mixtureReadoutForTests().startsWith("λ"), pane.chartForTests().mixtureReadoutForTests());
         });
     }
 

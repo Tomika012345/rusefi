@@ -26,6 +26,29 @@ public final class LambdaChart extends JComponent {
         repaint();
     }
 
+    private String mixtureReadout;
+    private Color mixtureColour;
+    private String veReadout;
+
+    /**
+     * The live readouts drawn in the chart's top-right corner: mixture against target (coloured when far
+     * off; null for the usual text colour) and the VE error.
+     */
+    public void setReadouts(String mixture, Color mixtureColour, String ve) {
+        boolean changed = !java.util.Objects.equals(mixture, mixtureReadout) || !java.util.Objects.equals(ve, veReadout)
+            || !java.util.Objects.equals(mixtureColour, this.mixtureColour);
+        this.mixtureReadout = mixture;
+        this.mixtureColour = mixtureColour;
+        this.veReadout = ve;
+        if (changed) {
+            repaint();
+        }
+    }
+
+    public String mixtureReadoutForTests() {
+        return mixtureReadout;
+    }
+
     public void setAfr(boolean afr) {
         this.afr = afr;
     }
@@ -41,7 +64,8 @@ public final class LambdaChart extends JComponent {
         g.drawRect(0, 0, w - 1, h - 1);
         if (session == null || session.chart().isEmpty()) {
             g.setColor(AutotunePalette.muted());
-            g.drawString("Lambda chart", 8, 16);
+            g.drawString(afr ? "AFR chart" : "Lambda chart", 8, 16);
+            paintReadouts(g, w);
             g.dispose();
             return;
         }
@@ -107,10 +131,10 @@ public final class LambdaChart extends JComponent {
         int lx = left + 6, ly = top + 12;
         g.setFont(getFont().deriveFont(10f));
         g.setColor(new Color(0x1565c0)); // [tag:fixed_color] status/data colour with the same meaning in every theme
-        g.drawString("λ", lx, ly);
+        g.drawString(afr ? "AFR" : "λ", lx, ly);
         g.setColor(AutotunePalette.muted());
         g.drawString("target", lx + 12, ly);
-        lx += 52;
+        lx += afr ? 64 : 52;
         for (ExclusionFilter.Reason r : seen) {
             Color c = r.colour;
             g.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), 60));
@@ -125,7 +149,33 @@ public final class LambdaChart extends JComponent {
                 ly += 12;
             }
         }
+        paintReadouts(g, w);
         g.dispose();
+    }
+
+    /** Mixture and VE error, right-aligned in the top-right corner on a translucent backing. */
+    private void paintReadouts(Graphics2D g, int w) {
+        if (mixtureReadout == null && veReadout == null) {
+            return;
+        }
+        Font big = getFont().deriveFont(Font.BOLD, 13f);
+        Font small = getFont().deriveFont(Font.BOLD, 11f);
+        FontMetrics bm = g.getFontMetrics(big), sm = g.getFontMetrics(small);
+        String a = mixtureReadout == null ? "" : mixtureReadout, b = veReadout == null ? "" : veReadout;
+        int textWidth = Math.max(bm.stringWidth(a), sm.stringWidth(b));
+        int boxW = textWidth + 14, boxH = bm.getHeight() + sm.getHeight() + 6;
+        int x = w - boxW - 6, y = 6;
+        Color surface = AutotunePalette.surface();
+        g.setColor(new Color(surface.getRed(), surface.getGreen(), surface.getBlue(), 210));
+        g.fillRoundRect(x, y, boxW, boxH, 8, 8);
+        g.setColor(AutotunePalette.border());
+        g.drawRoundRect(x, y, boxW, boxH, 8, 8);
+        g.setFont(big);
+        g.setColor(mixtureColour == null ? AutotunePalette.text() : mixtureColour);
+        g.drawString(a, x + boxW - 7 - bm.stringWidth(a), y + 3 + bm.getAscent());
+        g.setFont(small);
+        g.setColor(AutotunePalette.muted());
+        g.drawString(b, x + boxW - 7 - sm.stringWidth(b), y + 3 + bm.getHeight() + sm.getAscent());
     }
 
     private void drawLine(Graphics2D g, List<AutotuneSession.Point> pts, double tStart, int left, int right, int top, int bottom,
@@ -179,8 +229,18 @@ public final class LambdaChart extends JComponent {
         }
 
         public void update(Set<ExclusionFilter.Reason> active) {
+            update(active, java.util.Collections.emptySet());
+        }
+
+        /** Conditions switched off in Filters show as "off" and never light up. */
+        public void update(Set<ExclusionFilter.Reason> active, Set<ExclusionFilter.Reason> disabled) {
             for (java.util.Map.Entry<ExclusionFilter.Reason, JLabel> e : labels.entrySet()) {
-                boolean on = active.contains(e.getKey());
+                boolean off = disabled.contains(e.getKey());
+                boolean on = !off && active.contains(e.getKey());
+                String text = (off ? "○ " : "● ") + e.getKey().label + (off ? " (off)" : "");
+                if (!text.equals(e.getValue().getText())) {
+                    e.getValue().setText(text);
+                }
                 e.getValue().setForeground(on ? e.getKey().colour.darker() : AutotunePalette.muted());
             }
         }

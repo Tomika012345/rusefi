@@ -117,6 +117,8 @@ public final class AutotuneSettings {
     public double warmupCltMin = 0;     // 0 = use custom filter instead
     public final Map<ExclusionFilter.Reason, Double> holdOffSeconds = new EnumMap<>(ExclusionFilter.Reason.class);
     public final List<CustomFilter> customFilters = new ArrayList<>();
+    /** Conditions switched off in Filters: they never stop learning and start no hold-off. */
+    public final java.util.EnumSet<ExclusionFilter.Reason> disabledConditions = java.util.EnumSet.noneOf(ExclusionFilter.Reason.class);
     /** Steadiness weighting: samples taken while RPM/load move get less weight */
     public boolean steadinessWeighting = true;
 
@@ -208,6 +210,10 @@ public final class AutotuneSettings {
         }
     }
 
+    public boolean isConditionEnabled(ExclusionFilter.Reason reason) {
+        return !disabledConditions.contains(reason);
+    }
+
     public double holdOff(ExclusionFilter.Reason reason) {
         return holdOffSeconds.getOrDefault(reason, reason.defaultHoldOff);
     }
@@ -217,6 +223,8 @@ public final class AutotuneSettings {
         SettingsStore.copyFields(this, c);
         c.holdOffSeconds.clear();
         c.holdOffSeconds.putAll(holdOffSeconds);
+        c.disabledConditions.clear();
+        c.disabledConditions.addAll(disabledConditions);
         c.customFilters.clear();
         for (CustomFilter f : customFilters) {
             c.customFilters.add(f.copy());

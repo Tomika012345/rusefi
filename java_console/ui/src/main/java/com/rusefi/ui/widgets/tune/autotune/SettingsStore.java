@@ -47,6 +47,11 @@ final class SettingsStore {
             hold.put(e.getKey().name(), e.getValue());
         }
         o.put("holdOffSeconds", hold);
+        JSONArray disabled = new JSONArray();
+        for (ExclusionFilter.Reason r : s.disabledConditions) {
+            disabled.add(r.name());
+        }
+        o.put("disabledConditions", disabled);
         JSONArray custom = new JSONArray();
         for (CustomFilter c : s.customFilters) {
             JSONObject j = new JSONObject();
@@ -92,6 +97,16 @@ final class SettingsStore {
                         s.holdOffSeconds.put(ExclusionFilter.Reason.valueOf((String) k), ((Number) v).doubleValue());
                     }
                 } catch (IllegalArgumentException ignored) {
+                }
+            }
+        }
+        Object disabled = o.get("disabledConditions");
+        if (disabled instanceof JSONArray) {
+            for (Object k : (JSONArray) disabled) {
+                try {
+                    s.disabledConditions.add(ExclusionFilter.Reason.valueOf(String.valueOf(k)));
+                } catch (IllegalArgumentException ignored) {
+                    // a condition a newer or older version knew
                 }
             }
         }

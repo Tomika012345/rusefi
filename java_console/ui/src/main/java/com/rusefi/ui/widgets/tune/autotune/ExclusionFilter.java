@@ -219,6 +219,9 @@ public final class ExclusionFilter {
         prevMap = map;
         prevRpm = rpm;
 
+        // conditions switched off in Filters neither stop learning nor show as active
+        activeNow.removeAll(st.disabledConditions);
+
         // the first reason in declaration order wins; it is also the one held afterwards
         Reason now = activeNow.isEmpty() ? null : activeNow.iterator().next();
         if (now != null) {
@@ -229,7 +232,8 @@ public final class ExclusionFilter {
             }
             return now;
         }
-        if (Double.isFinite(runningSince) && t - runningSince < st.holdOff(Reason.CRANKING)) {
+        if (Double.isFinite(runningSince) && t - runningSince < st.holdOff(Reason.CRANKING)
+            && st.isConditionEnabled(Reason.CRANKING)) {
             return Reason.CRANKING;
         }
         if (t < blockedUntil) {

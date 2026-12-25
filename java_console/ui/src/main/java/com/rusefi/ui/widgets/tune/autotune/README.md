@@ -17,15 +17,16 @@ Nothing is burned to flash unless you press **Burn to flash…**.
 
 ## The page and its windows
 
-* **The page**: two rows of equal buttons: Start / Pause, Show (VE or target λ/AFR), colours (tuning status or
-  value), Table ▾ (reload, backup, backups folder, test write, table info), Revert VE, Burn to flash…, Simulator;
-  Undo last, Preset and the window buttons. The autotuner's status (● LEARNING, why learning is off, alarms) is
-  in the card in the top-right corner. Below: a 12 s lambda chart with a translucent area per reason learning was
-  off, the λ (or AFR) vs target and VE error cards beside it in the look of Tuning's gauge strip; the table,
+* **The page**: two rows of equal buttons: Start / Pause, colours (by tuning status or by value), Table ▾ (reload,
+  backup, backups folder, test write, table info), Revert VE, Burn to flash…, Simulator; Preset and the window
+  buttons. The autotuner's status (● LEARNING, why learning is off, alarms) is framed text in the top-right
+  corner. Below: a 12 s mixture chart with a translucent area per reason learning was off and, in its top-right
+  corner, mixture vs target (λ or AFR as the tune's `useLambdaOnInterface` says) and the VE error; the VE table,
   whose toolbar adds Lock, Unlock and Lock tuned to the editor's own tools (Δ, interpolate, smooth, rebin); a
-  side panel with coverage, Autofill…, cell counts, risks and hints.
+  side panel with coverage, Autofill…, cell counts, risks and hints. The target table is its own Tuning page.
 * **Mapping…**: which output channel plays which role. Saved per firmware signature.
-* **Filters…**: hold-off per condition, thresholds, custom filters such as `clt > 60` (require or block, with a
+* **Filters…**: a tick box per condition (unticked: it never stops learning, shown as "off" on the page) with
+  its hold-off, the thresholds, custom filters such as `clt > 60` (require or block, with a
   hold time) and the INI's own VeAnalyze filters.
 * **Tuning settings…**: crediting, correction, averaging, strength, authority (step, total, direction, idle and
   high-load regions), smoothing while learning (with a kernel preview), tuned / auto-lock / drift, lean alarm

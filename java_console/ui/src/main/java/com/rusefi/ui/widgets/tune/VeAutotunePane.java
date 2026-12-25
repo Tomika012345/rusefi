@@ -48,7 +48,6 @@ public final class VeAutotunePane extends JPanel {
     // top bar
     final JToggleButton start = new JToggleButton("Start tuning");
     final JLabel status = new JLabel("Waiting for a tune");
-    private final JComboBox<VeGridView.Show> showBox = new JComboBox<>(new VeGridView.Show[]{VeGridView.Show.VE, VeGridView.Show.TARGET});
     private final JComboBox<VeGridView.Colours> coloursBox = new JComboBox<>(VeGridView.Colours.values());
     private final JComboBox<String> tableBox = new JComboBox<>();
     private final JButton tableMenu = new JButton("Table ▾");
@@ -66,7 +65,6 @@ public final class VeAutotunePane extends JPanel {
     private final Map<String, JDialog> windows = new HashMap<>();
     private LambdaDelayWindow delayWindow;
     private int unreadWarnings;
-    private final JButton undo = new JButton("Undo last");
     // lock tools, shown with the table editor's own tools
     private final JButton lockButton = new JButton("Lock");
     private final JButton unlockButton = new JButton("Unlock");
@@ -79,21 +77,16 @@ public final class VeAutotunePane extends JPanel {
     private final JPanel tableSlot = new JPanel(tableCards);
     private final VeAutotuneCellMarks marks = new VeAutotuneCellMarks();
     private TuningTableView veView;
-    private TuningTableView targetView;
     private boolean hasVeCard;
-    private boolean hasTargetCard;
     private String[] shownIds;
     private Runnable rebuildPage;
     private double[][] targetValues;
     private long lastTargetCheckMs;
     private final LambdaChart chart = new LambdaChart();
     private final LambdaChart.Lights lights = new LambdaChart.Lights();
-    /** The status card and the λ / VE error cards share one width, so their edges line up. */
-    private static final int SIDE_CARD_WIDTH = 240;
-    private final AutotuneValueCard lambdaCard = new AutotuneValueCard("λ vs target", "λ");
-    private final AutotuneValueCard veErrorCard = new AutotuneValueCard("VE error", "%");
-    /** The one place the autotuner's status shows: the page's top-right corner. */
-    private final AutotuneValueCard statusCard = new AutotuneValueCard("Autotune status", null);
+    /** The tune shows mixture as AFR (its useLambdaOnInterface is off) rather than lambda. */
+    private boolean tuneShowsAfr;
+    private long lastUnitCheckMs;
     private final SidePanel side = new SidePanel();
     private final JTextArea log = new JTextArea();
     private final SettingsTabsAccess settingsTabs;
@@ -149,7 +142,7 @@ public final class VeAutotunePane extends JPanel {
         log.setEditable(false);
         log.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
         mappingButton.addActionListener(e -> openWindow("Mapping", settingsTabs.mapping(), new Dimension(720, 560)));
-        filtersButton.addActionListener(e -> openWindow("Filters", settingsTabs.filters(), new Dimension(760, 620)));
+        filtersButton.addActionListener(e -> openWindow("Filters", settingsTabs.filters(), new Dimension(820, 860)));
         settingsButton.addActionListener(e -> openWindow("Tuning settings", settingsTabs.tuning(), new Dimension(720, 760)));
         logButton.addActionListener(e -> {
             unreadWarnings = 0;
@@ -187,15 +180,13 @@ public final class VeAutotunePane extends JPanel {
 
     private JPanel buildLiveTab() {
         // two rows of equal cells: every button and box the same size, the same gaps
-        JPanel bars = new JPanel(new GridLayout(2, 7, 6, 6));
+        JPanel bars = new JPanel(new GridLayout(2, 6, 6, 6));
         bars.add(start);
-        bars.add(showBox);
         bars.add(coloursBox);
         bars.add(tableMenu);
         bars.add(revert);
         bars.add(burn);
         bars.add(demo);
-        bars.add(undo);
         bars.add(presetBox);
         bars.add(mappingButton);
         bars.add(filtersButton);
@@ -203,7 +194,6 @@ public final class VeAutotunePane extends JPanel {
         bars.add(delayButton);
         bars.add(logButton);
         demo.setToolTipText("Run a demo session on the built-in simulated engine (no ECU needed)");
-        showBox.setToolTipText("What the table shows");
         coloursBox.setToolTipText("Cell colours: by tuning status or by value");
         presetBox.setToolTipText("Tuning preset");
         // the closed boxes show short names, the lists the full ones
@@ -221,18 +211,16 @@ public final class VeAutotunePane extends JPanel {
             }
         }
 
-        // the status card in the top-right corner, as tall as both rows
-        status.addPropertyChangeListener(e -> {
-            if ("text".equals(e.getPropertyName()) || "foreground".equals(e.getPropertyName())) {
-                statusCard.setText("<html><div style='text-align:center'>" + status.getText() + "</div></html>", null,
-                    status.getForeground());
-            }
-        });
-        statusCard.setValueFontStep(2f);
-        statusCard.setPreferredSize(new Dimension(SIDE_CARD_WIDTH, 66));
-        statusCard.setText(status.getText(), null, AutotunePalette.text());
+        // the autotuner's status: text in a frame, in the top-right corner, nowhere else
+        status.setFont(status.getFont().deriveFont(Font.BOLD));
+        status.setHorizontalAlignment(SwingConstants.CENTER);
+        JPanel frame = new JPanel(new BorderLayout());
+        frame.setBorder(BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(TuningStyle.cardBorder()), BorderFactory.createEmptyBorder(4, 10, 4, 10)));
+        frame.add(status);
+        frame.setPreferredSize(new Dimension(260, 66));
         JPanel corner = new JPanel(new BorderLayout(0, 4));
-        corner.add(statusCard, BorderLayout.CENTER);
+        corner.add(frame, BorderLayout.CENTER);
         corner.add(tableBox, BorderLayout.SOUTH);
         tableBox.setVisible(false);
         tableBox.setToolTipText("VE table being tuned");
@@ -241,21 +229,12 @@ public final class VeAutotunePane extends JPanel {
         header.add(bars, BorderLayout.CENTER);
         header.add(corner, BorderLayout.EAST);
 
+        // λ (or AFR) vs target and the VE error are drawn in the chart's top-right corner
         JPanel chartRow = new JPanel(new BorderLayout(6, 0));
         chartRow.add(chart);
         chartRow.add(lights, BorderLayout.EAST);
         chartRow.setPreferredSize(new Dimension(600, 130));
-
-        // λ and VE error cards beside the chart, in the look of Tuning's gauge strip
-        lambdaCard.setRange(0.7, 1.3);
-        veErrorCard.setRange(-15, 15);
-        JPanel cards = new JPanel(new GridLayout(2, 1, 0, 6));
-        cards.add(lambdaCard);
-        cards.add(veErrorCard);
-        cards.setPreferredSize(new Dimension(SIDE_CARD_WIDTH, 130));
-        JPanel upper = new JPanel(new BorderLayout(10, 0));
-        upper.add(chartRow, BorderLayout.CENTER);
-        upper.add(cards, BorderLayout.EAST);
+        JPanel upper = chartRow;
 
         JPanel centre = new JPanel(new BorderLayout(0, 6));
         centre.add(upper, BorderLayout.NORTH);
@@ -278,10 +257,6 @@ public final class VeAutotunePane extends JPanel {
                 afterPause();
             }
             start.setText(start.isSelected() ? "Pause" : "Start tuning");
-        });
-        showBox.addActionListener(e -> {
-            grid.setShow((VeGridView.Show) showBox.getSelectedItem());
-            showTableCard();
         });
         coloursBox.addActionListener(e -> {
             grid.setColours((VeGridView.Colours) coloursBox.getSelectedItem());
@@ -319,11 +294,6 @@ public final class VeAutotunePane extends JPanel {
             AutotuneSettings s = settings.copy();
             s.applyPreset((AutotuneSettings.Preset) presetBox.getSelectedItem());
             applySettings(s);
-        });
-        undo.addActionListener(e -> {
-            if (session != null && session.learner().undoLast()) {
-                logLine("Undid the last change");
-            }
         });
         lockButton.setToolTipText("The autotuner never changes the selected cells; you still can");
         lockButton.addActionListener(e -> {
@@ -395,6 +365,8 @@ public final class VeAutotunePane extends JPanel {
             checkExternalChange(image);
             checkTargetChange(image);
         }
+        readMixtureUnit(image);
+        updateCards();
         if (session == null) {
             return;
         }
@@ -467,7 +439,8 @@ public final class VeAutotunePane extends JPanel {
         updateStatus();
         repaintTables();
         chart.repaint();
-        lights.update(session == null ? Collections.emptySet() : session.filter().activeConditions());
+        lights.update(session == null ? Collections.emptySet() : session.filter().activeConditions(),
+            settings.disabledConditions);
         side.refresh();
     }
 
@@ -668,6 +641,14 @@ public final class VeAutotunePane extends JPanel {
         return new String[]{chosen.getTableName(), chosen.getLambdaTargetTableName()};
     }
 
+    LambdaChart chartForTests() {
+        return chart;
+    }
+
+    void resetMixtureUnitCheckForTests() {
+        lastUnitCheckMs = 0;
+    }
+
     TuningTableView veViewForTests() {
         return veView;
     }
@@ -684,46 +665,32 @@ public final class VeAutotunePane extends JPanel {
      */
     void attachTables(String[] ids, TuningTableView ve, JComponent veContent, TuningTableView target,
                       JComponent targetContent, Runnable rebuild) {
-        if (hasVeCard || hasTargetCard) {
+        if (hasVeCard) {
             tableSlot.removeAll();
             tableSlot.add(grid, "grid");
         }
         shownIds = ids.clone();
         rebuildPage = rebuild;
         veView = veContent == null ? null : ve;
-        targetView = targetContent == null ? null : target;
         hasVeCard = veView != null;
-        hasTargetCard = targetView != null;
         if (hasVeCard) {
             veView.setCellDecorator(marks);
             veView.setCellMenu(this::cellMenu);
             veView.addToolbarButtons(lockButton, unlockButton, lockTunedButton);
             tableSlot.add(veContent, "ve");
         }
-        if (hasTargetCard) {
-            tableSlot.add(targetContent, "target");
-        }
         showTableCard();
     }
 
-    /** VE and target show in Tuning's editors; the simulator and the delay table in the autotuner's grid. */
+    /** The VE table shows in Tuning's editor; the simulator's in the autotuner's grid. */
     private void showTableCard() {
-        VeGridView.Show show = (VeGridView.Show) showBox.getSelectedItem();
-        String card = "grid";
-        if (!demo.isSelected()) {
-            if (show == VeGridView.Show.VE && hasVeCard) {
-                card = "ve";
-            } else if (show == VeGridView.Show.TARGET && hasTargetCard) {
-                card = "target";
-            }
-        }
-        tableCards.show(tableSlot, card);
+        tableCards.show(tableSlot, hasVeCard && !demo.isSelected() ? "ve" : "grid");
         tableSlot.revalidate();
         tableSlot.repaint();
     }
 
     private boolean editorShown() {
-        return hasVeCard && !demo.isSelected() && showBox.getSelectedItem() == VeGridView.Show.VE;
+        return hasVeCard && !demo.isSelected();
     }
 
     /** The selected cells, {row, column} of the VE table, in whichever view shows it. */
@@ -1175,29 +1142,44 @@ public final class VeAutotunePane extends JPanel {
         }
     }
 
-    /** λ (or AFR) against its target, and the learner's last VE correction. */
+    /** λ (or AFR, as the tune shows it) against its target, and the learner's last VE correction, in the chart. */
     private void updateCards() {
         AutotuneSession.Point p = session == null || session.chart().isEmpty() ? null : session.chart().peekLast();
-        boolean afr = roles.isLambdaAfr();
+        boolean afr = tuneShowsAfr;
         double k = afr ? 14.7 : 1;
-        lambdaCard.setTitle(afr ? "AFR vs target" : "λ vs target", afr ? "AFR" : "λ");
-        lambdaCard.setRange(0.7 * k, 1.3 * k);
+        chart.setAfr(afr);
         double lam = p == null ? Double.NaN : p.lambda, tgt = p == null ? Double.NaN : p.target;
-        String detail = "";
-        Color colour = TuningStyle.text();
-        if (Double.isFinite(lam) && Double.isFinite(tgt) && tgt > 0) {
-            double err = (lam / tgt - 1) * 100;
-            detail = String.format(Locale.ROOT, afr ? "target %.1f · %+.1f %%" : "target %.3f · %+.1f %%", tgt * k, err);
-            if (err > 5) {
-                colour = new Color(0xef6c00); // [tag:fixed_color] status/data colour with the same meaning in every theme
-            } else if (err < -5) {
-                colour = new Color(0x1e88e5); // [tag:fixed_color] status/data colour with the same meaning in every theme
+        String mixture = (afr ? "AFR " : "λ ") + "—";
+        Color colour = null;
+        if (Double.isFinite(lam)) {
+            mixture = String.format(Locale.ROOT, afr ? "AFR %.2f" : "λ %.3f", lam * k);
+            if (Double.isFinite(tgt) && tgt > 0) {
+                double err = (lam / tgt - 1) * 100;
+                mixture += String.format(Locale.ROOT, afr ? "  target %.1f  %+.1f %%" : "  target %.3f  %+.1f %%", tgt * k, err);
+                if (err > 5) {
+                    colour = new Color(0xef6c00); // [tag:fixed_color] status/data colour with the same meaning in every theme
+                } else if (err < -5) {
+                    colour = new Color(0x1e88e5); // [tag:fixed_color] status/data colour with the same meaning in every theme
+                }
             }
         }
-        lambdaCard.setNumber(lam * k, String.format(Locale.ROOT, afr ? "%.2f" : "%.3f", lam * k), detail, colour);
         double f = session == null ? Double.NaN : session.lastFactor();
-        double veErr = Double.isFinite(f) ? (f - 1) * 100 : Double.NaN;
-        veErrorCard.setNumber(veErr, String.format(Locale.ROOT, "%+.1f", veErr), "", TuningStyle.text());
+        String ve = Double.isFinite(f) ? String.format(Locale.ROOT, "VE error %+.1f %%", (f - 1) * 100) : "VE error —";
+        chart.setReadouts(mixture, colour, ve);
+    }
+
+    /** Whether the tune shows AFR or lambda, from its useLambdaOnInterface; read once a second. */
+    private void readMixtureUnit(ConfigurationImage image) {
+        long t = System.currentTimeMillis();
+        if (ini == null || image == null || t - lastUnitCheckMs < 1000) {
+            return;
+        }
+        lastUnitCheckMs = t;
+        if (ini.findIniField("useLambdaOnInterface").isPresent()) {
+            tuneShowsAfr = number("useLambdaOnInterface", image, 1) < 0.5;
+        } else {
+            tuneShowsAfr = false;
+        }
     }
 
     /** Shows {@code shortName} of the value in the closed box; the open list keeps the full names. */

@@ -184,6 +184,7 @@ final class SettingsTabs {
     static final class FiltersTab extends JPanel {
         private final SettingsForm form = new SettingsForm();
         private final Map<ExclusionFilter.Reason, JSpinner> hold = new java.util.EnumMap<>(ExclusionFilter.Reason.class);
+        private final Map<ExclusionFilter.Reason, JCheckBox> enabled = new java.util.EnumMap<>(ExclusionFilter.Reason.class);
         private final List<CustomFilter> custom = new ArrayList<>();
         private final CustomModel customModel = new CustomModel();
         private final JLabel customStatus = new JLabel(" ");
@@ -195,17 +196,23 @@ final class SettingsTabs {
         FiltersTab(Consumer<AutotuneSettings> apply) {
             super(new BorderLayout(6, 6));
             JPanel holds = new JPanel(new GridLayout(0, 4, 8, 2));
-            holds.setBorder(BorderFactory.createTitledBorder("Hold-off after each condition clears (s)"));
+            holds.setBorder(BorderFactory.createTitledBorder("Conditions: tick to stop learning while one is active; hold-off after it clears (s)"));
             for (ExclusionFilter.Reason r : ExclusionFilter.Reason.values()) {
-                if (r == ExclusionFilter.Reason.PAUSED || r == ExclusionFilter.Reason.NO_DATA) {
+                // no data, pause and delay steps always stop learning
+                if (r == ExclusionFilter.Reason.PAUSED || r == ExclusionFilter.Reason.NO_DATA
+                    || r == ExclusionFilter.Reason.DELAY_STEP) {
                     continue;
                 }
+                JCheckBox on = new JCheckBox(r.label, true);
+                on.setToolTipText("Unticked: " + r.label.toLowerCase(java.util.Locale.ROOT) + " never stops learning");
                 JSpinner sp = new JSpinner(new SpinnerNumberModel(0.0, 0.0, 30.0, 0.1));
+                on.addActionListener(e -> sp.setEnabled(on.isSelected()));
+                enabled.put(r, on);
                 hold.put(r, sp);
-                holds.add(new JLabel(r.label));
+                holds.add(on);
                 holds.add(sp);
             }
-            form.section("Conditions")
+            form.section("Thresholds")
                 .number("Cranking below RPM", "crankingRpm", 0, 2000, 10, null)
                 .number("Wideband valid from λ", "lambdaMin", 0.3, 1, 0.01, null)
                 .number("Lambda out of range above", "lambdaMax", 1, 3, 0.01, null)
@@ -218,9 +225,10 @@ final class SettingsTabs {
                 .number("Shift: RPM/speed ratio jump %", "shiftRatioChangePercent", 1, 50, 0.5, "Detected from gear or RPM/speed; no clutch switch needed")
                 .number("Shift: only above speed", "shiftMinSpeed", 0, 100, 1, null)
                 .number("Warm-up: coolant below (0 = off)", "warmupCltMin", 0, 120, 1, "Or use a custom filter such as clt > 60");
+            // the on/off switches first, then the thresholds they use
             JPanel stack = new JPanel(new BorderLayout(0, 6));
-            stack.add(form, BorderLayout.NORTH);
-            stack.add(holds, BorderLayout.CENTER);
+            stack.add(holds, BorderLayout.NORTH);
+            stack.add(form, BorderLayout.CENTER);
             JPanel left = new JPanel(new BorderLayout());
             left.add(stack, BorderLayout.NORTH);
 
@@ -263,8 +271,11 @@ final class SettingsTabs {
             right.add(customPanel, BorderLayout.CENTER);
             right.add(iniPanel, BorderLayout.SOUTH);
 
-            JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, new JScrollPane(left), right);
-            split.setResizeWeight(0.5);
+            JScrollPane leftScroll = new JScrollPane(left, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+            leftScroll.getVerticalScrollBar().setUnitIncrement(16);
+            JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, leftScroll, right);
+            split.setResizeWeight(0.7);
             add(split);
             JButton applyButton = new JButton("Apply");
             JPanel bottom = new JPanel(new FlowLayout(FlowLayout.TRAILING));
@@ -274,6 +285,12 @@ final class SettingsTabs {
                 form.write(working);
                 for (Map.Entry<ExclusionFilter.Reason, JSpinner> en : hold.entrySet()) {
                     working.holdOffSeconds.put(en.getKey(), ((Number) en.getValue().getValue()).doubleValue());
+                }
+                working.disabledConditions.clear();
+                for (Map.Entry<ExclusionFilter.Reason, JCheckBox> en : enabled.entrySet()) {
+                    if (!en.getValue().isSelected()) {
+                        working.disabledConditions.add(en.getKey());
+                    }
                 }
                 working.customFilters.clear();
                 for (CustomFilter f : custom) {
@@ -294,6 +311,9 @@ final class SettingsTabs {
             form.read(working);
             for (Map.Entry<ExclusionFilter.Reason, JSpinner> en : hold.entrySet()) {
                 en.getValue().setValue(working.holdOff(en.getKey()));
+                boolean on = working.isConditionEnabled(en.getKey());
+                enabled.get(en.getKey()).setSelected(on);
+                en.getValue().setEnabled(on);
             }
             custom.clear();
             for (CustomFilter f : working.customFilters) {
