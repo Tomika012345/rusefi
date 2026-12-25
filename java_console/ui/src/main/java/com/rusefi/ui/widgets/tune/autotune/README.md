@@ -19,9 +19,10 @@ Nothing is burned to flash unless you press **Burn to flash…**.
 
 * **The page**: Start / Pause, status (● LEARNING or why learning is off), what the table shows (VE or target
   λ/AFR), VE or tuning-status colours, the Table ▾ menu (reload, backup, backups folder, test write, table info),
-  Revert VE and Burn to flash…. Below that: preset, Undo last, Undo last minute, Smooth selection… and the window
-  buttons; a 12 s lambda chart shaded by the reason learning was off, with the autotuner's tiles beside it; the
-  table; a side panel with coverage, Autofill…, cell counts, risks, hints, stats and Lock / Unlock / Lock tuned.
+  Revert VE and Burn to flash…. Below that: preset, Undo last and the window buttons; a 12 s lambda chart shaded
+  by the reason learning was off, with the autotuner's tiles beside it; the table, whose toolbar adds Lock, Unlock
+  and Lock tuned to the editor's own tools (Δ, interpolate, smooth, rebin); a side panel with coverage, Autofill…,
+  cell counts, risks and hints.
 * **Mapping…**: which output channel plays which role. Saved per firmware signature.
 * **Filters…**: hold-off per condition, thresholds, custom filters such as `clt > 60` (require or block, with a
   hold time) and the INI's own VeAnalyze filters.

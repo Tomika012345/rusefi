@@ -211,6 +211,8 @@ public class TuningTableView {
     private boolean previewOn;
     /** Grid editing buttons; disabled while the 3D view replaces the grid. */
     private final java.util.List<Component> editControls = new java.util.ArrayList<>();
+    /** The title, view switch and editing tools above the grid. */
+    private JPanel topPanel;
     /** Δ and its + − × ÷ = buttons and keys, remembered per table beside the orientation options. */
     private final DeltaControls delta = new DeltaControls(this::applyDeltaOperation);
     private Runnable onUndoBoundary = () -> { };
@@ -382,7 +384,7 @@ public class TuningTableView {
         editControls.add(rebinButton);
 
         // Wraps onto further lines in a narrow window rather than squeezing or cutting off controls.
-        JPanel topPanel = new JPanel(new WrapLayout(FlowLayout.LEFT, JoinedButtons.ROW_GAP, 4)) {
+        topPanel = new JPanel(new WrapLayout(FlowLayout.LEFT, JoinedButtons.ROW_GAP, 4)) {
             @Override
             public Dimension getMaximumSize() {
                 // [tag:page_fills_window] a tall window's spare height goes to the grid, not between the buttons
@@ -2900,6 +2902,13 @@ public class TuningTableView {
 
     public JPanel getContent() {
         return content;
+    }
+
+    /** Adds a page's own buttons, joined, after the editing tools above the grid. */
+    public void addToolbarButtons(AbstractButton... buttons) {
+        topPanel.add(new JoinedButtons(buttons));
+        topPanel.revalidate();
+        topPanel.repaint();
     }
 
     public void setCellDecorator(CellDecorator cellDecorator) {

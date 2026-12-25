@@ -205,6 +205,55 @@ class VeAutotunePageTest {
     }
 
     @Test
+    void lockToolsSitWithTheTableToolsAndTheSidePanelIsTrimmed() throws Throwable {
+        IniFileModel ini = ini();
+        SwingUtilities.invokeAndWait(() -> {
+            UIContext context = new UIContext();
+            context.setOfflineMode(true);
+            context.setIniFileModelForOffline(ini);
+            context.fireConfigImageChanged(image());
+            VeAutotunePane pane = new VeAutotunePane(context);
+            pane.tick();
+            CalibrationDialogWidget widget = new CalibrationDialogWidget(context);
+            widget.setAutotunePage(() -> pane);
+            widget.update(VeAutotunePage.KEY, ini, image());
+            TuningTableView view = pane.veViewForTests();
+
+            java.util.List<String> toolbar = new java.util.ArrayList<>();
+            collectTexts(view.getContent(), toolbar);
+            assertTrue(toolbar.containsAll(java.util.Arrays.asList("Smooth", "Lock", "Unlock", "Lock tuned")), toolbar.toString());
+
+            java.util.List<String> page = new java.util.ArrayList<>();
+            collectTexts(pane, page);
+            for (String gone : new String[]{"Undo last minute", "Smooth selection…", "Stats", "Selection"}) {
+                assertFalse(page.contains(gone), gone);
+            }
+
+            JTable table = view.getTableForTests();
+            table.changeSelection(0, 2, false, false);
+            button(view.getContent(), "Lock").doClick();
+            assertTrue(pane.session.learner().isLocked(1, 1));
+            button(view.getContent(), "Unlock").doClick();
+            assertFalse(pane.session.learner().isLocked(1, 1));
+        });
+    }
+
+    private static AbstractButton button(Container c, String text) {
+        for (Component k : c.getComponents()) {
+            if (k instanceof AbstractButton && text.equals(((AbstractButton) k).getText())) {
+                return (AbstractButton) k;
+            }
+            if (k instanceof Container) {
+                AbstractButton b = button((Container) k, text);
+                if (b != null) {
+                    return b;
+                }
+            }
+        }
+        return null;
+    }
+
+    @Test
     void storedCellsFollowTheShownOrientation() throws Throwable {
         IniFileModel ini = ini();
         SwingUtilities.invokeAndWait(() -> {

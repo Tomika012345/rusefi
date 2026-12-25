@@ -67,8 +67,10 @@ public final class VeAutotunePane extends JPanel {
     private LambdaDelayWindow delayWindow;
     private int unreadWarnings;
     private final JButton undo = new JButton("Undo last");
-    private final JButton undoMinute = new JButton("Undo last minute");
-    private final JButton smoothSel = new JButton("Smooth selection…");
+    // lock tools, shown with the table editor's own tools
+    private final JButton lockButton = new JButton("Lock");
+    private final JButton unlockButton = new JButton("Unlock");
+    private final JButton lockTunedButton = new JButton("Lock tuned");
 
     /** The simulator's table and the lambda delay table, which Tuning has no editor for. */
     final VeGridView grid = new VeGridView();
@@ -198,8 +200,6 @@ public final class VeAutotunePane extends JPanel {
         mode.add(new JLabel("Preset"));
         mode.add(presetBox);
         mode.add(undo);
-        mode.add(undoMinute);
-        mode.add(smoothSel);
         mode.add(Box.createHorizontalStrut(12));
         mode.add(mappingButton);
         mode.add(filtersButton);
@@ -289,13 +289,27 @@ public final class VeAutotunePane extends JPanel {
                 logLine("Undid the last change");
             }
         });
-        undoMinute.addActionListener(e -> {
+        lockButton.setToolTipText("The autotuner never changes the selected cells; you still can");
+        lockButton.addActionListener(e -> {
             if (session != null) {
-                int n = session.learner().undoSince(now(), 60);
-                logLine("Undid " + n + " changes from the last minute");
+                session.learner().setLocked(selection(), true);
+                repaintTables();
             }
         });
-        smoothSel.addActionListener(e -> smoothDialog(selection()));
+        unlockButton.setToolTipText("The autotuner may change the selected cells again");
+        unlockButton.addActionListener(e -> {
+            if (session != null) {
+                session.learner().setLocked(selection(), false);
+                repaintTables();
+            }
+        });
+        lockTunedButton.setToolTipText("Locks every cell the autotuner has finished");
+        lockTunedButton.addActionListener(e -> {
+            if (session != null) {
+                logLine("Locked " + session.learner().lockTuned() + " tuned cells");
+                repaintTables();
+            }
+        });
 
         grid.setActions(new VeGridView.Actions() {
             @Override
@@ -648,6 +662,7 @@ public final class VeAutotunePane extends JPanel {
         if (hasVeCard) {
             veView.setCellDecorator(marks);
             veView.setCellMenu(this::cellMenu);
+            veView.addToolbarButtons(lockButton, unlockButton, lockTunedButton);
             tableSlot.add(veContent, "ve");
         }
         if (hasTargetCard) {
@@ -1632,11 +1647,6 @@ public final class VeAutotunePane extends JPanel {
         final JButton autofill = new JButton("Autofill…");
         final JPanel legend = new JPanel(new GridLayout(0, 1));
         final JPanel hints = new JPanel(new GridLayout(0, 1));
-        final JLabel stats = new JLabel();
-        final JLabel selection = new JLabel();
-        final JButton lock = new JButton("Lock");
-        final JButton unlock = new JButton("Unlock");
-        final JButton lockTuned = new JButton("Lock tuned");
         private String lastKey = "";
 
         SidePanel() {
@@ -1655,33 +1665,7 @@ public final class VeAutotunePane extends JPanel {
             JPanel h = box("Hints");
             h.add(hints);
             add(h);
-            JPanel st = box("Stats");
-            st.add(stats);
-            add(st);
-            JPanel sel = box("Selection");
-            sel.add(selection);
-            JPanel lockRow = new JPanel(new FlowLayout(FlowLayout.LEADING, 4, 2));
-            lockRow.add(lock);
-            lockRow.add(unlock);
-            lockRow.add(lockTuned);
-            sel.add(lockRow);
-            add(sel);
             autofill.addActionListener(e -> openAutofill());
-            lock.addActionListener(e -> {
-                if (session != null) {
-                    session.learner().setLocked(selection(), true);
-                }
-            });
-            unlock.addActionListener(e -> {
-                if (session != null) {
-                    session.learner().setLocked(selection(), false);
-                }
-            });
-            lockTuned.addActionListener(e -> {
-                if (session != null) {
-                    logLine("Locked " + session.learner().lockTuned() + " tuned cells");
-                }
-            });
         }
 
         private JPanel box(String title) {
@@ -1745,18 +1729,6 @@ public final class VeAutotunePane extends JPanel {
                     hints.add(l);
                 }
                 revalidate();
-            }
-            stats.setText(String.format(Locale.ROOT, "<html><div style='width:230px'>Learning time %.0f s<br>Changes %d · unburned %d</div></html>",
-                session.learningSeconds(), session.learner().history().size(), unburnedChanges));
-            List<int[]> sel = selection();
-            if (sel.isEmpty()) {
-                selection.setText("Click or drag on the grid");
-            } else {
-                double s = 0;
-                for (int[] rc : sel) {
-                    s += session.learner().value(rc[0], rc[1]);
-                }
-                selection.setText(String.format(Locale.ROOT, "%d cells, mean VE %.1f", sel.size(), s / sel.size()));
             }
         }
 
