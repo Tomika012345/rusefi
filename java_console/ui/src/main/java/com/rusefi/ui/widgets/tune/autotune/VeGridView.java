@@ -261,7 +261,30 @@ public final class VeGridView extends JComponent {
         if (rc == null) {
             return null;
         }
+        if (show == Show.DELAY) {
+            return delayTooltip(session, rc[0], rc[1], delayPreview);
+        }
         return cellTooltip(session, rc[0], rc[1], preview.get(key(rc[0], rc[1])), plusMinus);
+    }
+
+    /** A delay cell: position, the dead time shown and in use, and the cell's delay tests. */
+    public static String delayTooltip(AutotuneSession session, int r, int c, double[][] shown) {
+        VeLearner l = session.learner();
+        StringBuilder sb = new StringBuilder("<html>");
+        sb.append(String.format(Locale.ROOT, "<b>%.0f rpm / %.0f load</b><br>", l.rpmAxis[c], l.loadAxis[r]));
+        if (shown != null) {
+            sb.append(String.format(Locale.ROOT, "Shown: %.0f ms<br>", shown[r][c] * 1000));
+        }
+        sb.append(String.format(Locale.ROOT, "In use: %.0f ms + lag %.0f ms (%s)",
+            session.delay().deadTime(l.rpmAxis[c], l.loadAxis[r]) * 1000, session.delay().lag() * 1000, session.delay().source()));
+        DelayTester t = session.delayTester();
+        if (t != null && !t.results(r, c).isEmpty()) {
+            sb.append(String.format(Locale.ROOT, "<br>Delay tests: %d", t.results(r, c).size()));
+            for (DelayTester.Measurement m : t.results(r, c)) {
+                sb.append(String.format(Locale.ROOT, "<br>&nbsp;%s: %.0f ms + lag %.0f ms", m.type, m.deadTime * 1000, m.lag * 1000));
+            }
+        }
+        return sb.append("</html>").toString();
     }
 
     /** The cell's tooltip: position, VE against the session start, status, statistics, delay tests. */
@@ -291,14 +314,6 @@ public final class VeGridView extends JComponent {
         if (!l.isAllowed(r, c)) {
             sb.append("<br>Outside the allowed area");
         }
-        DelayTester t = session.delayTester();
-        if (t != null && (t.isTested(r, c))) {
-            sb.append(String.format(Locale.ROOT, "<br>Delay tests: %d", t.results(r, c).size()));
-            for (DelayTester.Measurement m : t.results(r, c)) {
-                sb.append(String.format(Locale.ROOT, "<br>&nbsp;%s: %.0f ms + lag %.0f ms", m.type, m.deadTime * 1000, m.lag * 1000));
-            }
-        }
-        sb.append(String.format(Locale.ROOT, "<br>Delay now: %.0f ms", session.delay().totalDelay(l.rpmAxis[c], l.loadAxis[r]) * 1000));
         return sb.append("</html>").toString();
     }
 
@@ -381,7 +396,7 @@ public final class VeGridView extends JComponent {
                         g.drawLine(x, y + h, x + w, y);
                     }
                 }
-                if (tester != null && tester.isTested(r, c) && (show == Show.DELAY || session.settings().tuneMode != AutotuneSettings.TuneMode.VE)) {
+                if (tester != null && tester.isTested(r, c) && show == Show.DELAY) {
                     DelayTester.CellState ts = tester.state(r, c, needed);
                     g.setColor(ts == DelayTester.CellState.ENOUGH ? new Color(0x2e7d32) : ts == DelayTester.CellState.SOME ? new Color(0xf9a825) : new Color(0xc62828)); // [tag:fixed_color] status/data colour with the same meaning in every theme
                     g.setStroke(new BasicStroke(2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 1f, new float[]{4, 3}, 0));

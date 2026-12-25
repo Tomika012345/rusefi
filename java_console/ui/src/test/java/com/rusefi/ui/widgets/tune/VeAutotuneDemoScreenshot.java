@@ -9,8 +9,9 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 
 /**
- * Opens the VE autotune tab in simulator demo mode, drives it for a while and saves screenshots of
- * each tab. Run with a display (e.g. Xvfb): args = output folder, simulated ticks.
+ * Opens the VE autotune page in simulator demo mode, runs VE learning and the delay tuner for a while and
+ * saves screenshots of the page and its windows. Run with a display (e.g. Xvfb): args = output folder,
+ * simulated ticks.
  */
 public class VeAutotuneDemoScreenshot {
     public static void main(String[] args) throws Exception {
@@ -29,79 +30,68 @@ public class VeAutotuneDemoScreenshot {
         });
         Thread.sleep(500);
         SwingUtilities.invokeAndWait(() -> {
-            JToggleButton demo = find(pane[0], JToggleButton.class, "Simulator");
-            demo.doClick();
-            JToggleButton start = find(pane[0], JToggleButton.class, "Start tuning");
-            start.doClick();
-            if (args.length > 2 && args[2].equals("delay")) {
-                java.util.List<JComboBox> boxes = new java.util.ArrayList<>();
-                collect(pane[0], boxes);
-                for (JComboBox b : boxes) {
-                    for (int i = 0; i < b.getItemCount(); i++) {
-                        if ("Both".equals(String.valueOf(b.getItemAt(i)))) {
-                            b.setSelectedIndex(i);
-                        }
-                    }
-                }
-            }
+            find(pane[0], JToggleButton.class, "Simulator").doClick();
+            find(pane[0], JToggleButton.class, "Start tuning").doClick();
+            find(pane[0], JButton.class, "Lambda delay…").doClick();
         });
+        Thread.sleep(500);
+        Window delay = window("Lambda delay");
+        SwingUtilities.invokeAndWait(() -> find(delay, JToggleButton.class, "Start delay tuner").doClick());
         for (int i = 0; i < ticks; i++) {
             SwingUtilities.invokeAndWait(pane[0]::tick);
             if (i % 200 == 0) {
-                Thread.sleep(120);
+                Thread.sleep(60);
             }
         }
-        Thread.sleep(300);
+        Thread.sleep(400);
         shot(frame[0], new File(out, "autotune_live.png"));
-        if (args.length > 2 && args[2].equals("delay")) {
-            SwingUtilities.invokeAndWait(() -> {
-                java.util.List<JComboBox> boxes = new java.util.ArrayList<>();
-                collect(pane[0], boxes);
-                for (JComboBox b : boxes) {
-                    for (int i = 0; i < b.getItemCount(); i++) {
-                        if (String.valueOf(b.getItemAt(i)).startsWith("Lambda delay (ms)")) {
-                            b.setSelectedIndex(i);
-                        }
-                    }
-                }
-                // the delay table fills itself once the tested points cover enough of it
-            });
-            Thread.sleep(300);
-            shot(frame[0], new File(out, "autotune_delay.png"));
-            System.exit(0);
+        SwingUtilities.invokeAndWait(() -> delay.toFront());
+        Thread.sleep(400);
+        JTabbedPane methods = find(delay, JTabbedPane.class, null);
+        String[] names = {"delay_presets", "delay_calculator"};
+        SwingUtilities.invokeAndWait(() -> methods.setSelectedIndex(2));
+        Thread.sleep(400);
+        shot(delay, new File(out, "delay_tuner.png"));
+        for (int i = 0; i < 2; i++) {
+            int index = i;
+            SwingUtilities.invokeAndWait(() -> methods.setSelectedIndex(index));
+            Thread.sleep(400);
+            shot(delay, new File(out, names[i] + ".png"));
         }
-        JTabbedPane tabs = find(pane[0], JTabbedPane.class, null);
-        String[] names = {"mapping", "filters", "settings", "log"};
-        for (int i = 1; i < tabs.getTabCount(); i++) {
-            int idx = i;
-            SwingUtilities.invokeAndWait(() -> tabs.setSelectedIndex(idx));
-            Thread.sleep(300);
-            shot(frame[0], new File(out, "autotune_" + names[i - 1] + ".png"));
+        SwingUtilities.invokeAndWait(() -> delay.setVisible(false));
+        String[][] windows = {{"Mapping…", "Mapping", "mapping"}, {"Filters…", "Filters", "filters"},
+            {"Tuning settings…", "Tuning settings", "settings"}, {"Log…", "Log", "log"}};
+        for (String[] w : windows) {
+            SwingUtilities.invokeAndWait(() -> find(pane[0], JButton.class, w[0]).doClick());
+            Thread.sleep(400);
+            Window opened = window(w[1]);
+            shot(opened, new File(out, "autotune_" + w[2] + ".png"));
+            SwingUtilities.invokeAndWait(() -> opened.setVisible(false));
         }
         System.exit(0);
     }
 
-    static void shot(JFrame f, File file) throws Exception {
-        BufferedImage img = new BufferedImage(f.getContentPane().getWidth(), f.getContentPane().getHeight(), BufferedImage.TYPE_INT_RGB);
-        SwingUtilities.invokeAndWait(() -> f.getContentPane().paint(img.getGraphics()));
-        ImageIO.write(img, "png", file);
-    }
-
-    static void collect(Container c, java.util.List<JComboBox> out) {
-        for (Component k : c.getComponents()) {
-            if (k instanceof JComboBox) {
-                out.add((JComboBox) k);
-            }
-            if (k instanceof Container) {
-                collect((Container) k, out);
+    private static Window window(String titlePart) {
+        for (Window w : Window.getWindows()) {
+            if (w.isVisible() && w instanceof Dialog && ((Dialog) w).getTitle().contains(titlePart)) {
+                return w;
             }
         }
+        throw new IllegalStateException("no window " + titlePart);
+    }
+
+    static void shot(Window w, File file) throws Exception {
+        Rectangle[] bounds = new Rectangle[1];
+        SwingUtilities.invokeAndWait(() -> bounds[0] = w.getBounds());
+        BufferedImage img = new Robot().createScreenCapture(bounds[0]);
+        ImageIO.write(img, "png", file);
     }
 
     @SuppressWarnings("unchecked")
     static <T extends Component> T find(Container c, Class<T> type, String text) {
         for (Component k : c.getComponents()) {
-            if (type.isInstance(k) && (text == null || (k instanceof AbstractButton && text.equals(((AbstractButton) k).getText())))) {
+            if (type.isInstance(k) && (text == null || (k instanceof AbstractButton && (text.equals(((AbstractButton) k).getText())
+                || text.equals("Log…") && ((AbstractButton) k).getText().startsWith("Log"))))) {
                 return (T) k;
             }
             if (k instanceof Container) {

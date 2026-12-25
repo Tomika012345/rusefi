@@ -11,6 +11,7 @@ public final class LambdaDelay {
     private final double[] loadAxis;
     /** Accepted measured dead time in seconds [load][rpm]; null = formula */
     private double[][] table;
+    private String source;
     private double a;
     private double b;
     private double lag;
@@ -28,6 +29,12 @@ public final class LambdaDelay {
     }
 
     public void acceptTable(double[][] deadTime, double measuredLag) {
+        acceptTable(deadTime, measuredLag, "Measured table");
+    }
+
+    /** @param source where the table came from, as the delay window names it */
+    public void acceptTable(double[][] deadTime, double measuredLag, String source) {
+        this.source = deadTime == null ? null : source;
         table = deadTime == null ? null : Grids.copy(deadTime);
         if (Double.isFinite(measuredLag) && measuredLag > 0) {
             lag = measuredLag;
@@ -36,11 +43,17 @@ public final class LambdaDelay {
 
     public void resetToGeneric(AutotuneSettings s) {
         table = null;
+        source = null;
         configure(s);
     }
 
     public double[][] table() {
         return table;
+    }
+
+    /** Where the table in use came from, or "Generic formula". */
+    public String source() {
+        return table == null ? "Generic formula" : source == null ? "Measured table" : source;
     }
 
     public boolean usesTable() {

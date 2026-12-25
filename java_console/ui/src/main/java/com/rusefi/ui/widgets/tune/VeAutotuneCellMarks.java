@@ -1,8 +1,6 @@
 package com.rusefi.ui.widgets.tune;
 
 import com.rusefi.ui.widgets.tune.autotune.AutotuneSession;
-import com.rusefi.ui.widgets.tune.autotune.AutotuneSettings;
-import com.rusefi.ui.widgets.tune.autotune.DelayTester;
 import com.rusefi.ui.widgets.tune.autotune.VeGridView;
 import com.rusefi.ui.widgets.tune.autotune.VeLearner;
 
@@ -17,16 +15,13 @@ import java.util.Map;
  * [tag:ve_autotune_page] What the autotuner knows about each cell, drawn on Tuning's own table editor:
  * tuning-status colours (or the editor's usual value colours), a padlock and frame on locked cells
  * ("A" when locked automatically), an orange frame on drifting cells, a stroke through cells outside
- * the allowed area, dashed frames on cells with lambda delay tests, previews in italics, and a tooltip with
+ * the allowed area, previews in italics, and a tooltip with
  * the cell's statistics.
  */
 final class VeAutotuneCellMarks implements TuningTableView.CellDecorator {
     private static final Color LOCK = new Color(0x3f6fb5); // [tag:fixed_color] status/data colour with the same meaning in every theme
     private static final Color DRIFT = new Color(0xef6c00); // [tag:fixed_color] status/data colour with the same meaning in every theme
     private static final Color PREVIEW = new Color(0x5e35b1); // [tag:fixed_color] status/data colour with the same meaning in every theme
-    private static final Color TEST_DONE = new Color(0x2e7d32); // [tag:fixed_color] status/data colour with the same meaning in every theme
-    private static final Color TEST_SOME = new Color(0xf9a825); // [tag:fixed_color] status/data colour with the same meaning in every theme
-    private static final Color TEST_NONE = new Color(0xc62828); // [tag:fixed_color] status/data colour with the same meaning in every theme
     private static final Color OUTSIDE = new Color(0, 0, 0, 70); // [tag:fixed_color] status/data colour with the same meaning in every theme
     private static final Color LEARNING_LOW = new Color(0xfff3d6); // [tag:fixed_color] status/data colour with the same meaning in every theme
     private static final Color LEARNING_HIGH = new Color(0xffc861); // [tag:fixed_color] status/data colour with the same meaning in every theme
@@ -90,18 +85,11 @@ final class VeAutotuneCellMarks implements TuningTableView.CellDecorator {
                 cell.setForeground(PREVIEW);
             }
         }
-        DelayTester tester = s.delayTester();
-        Color testFrame = null;
-        if (tester != null && tester.isTested(r, c) && s.settings().tuneMode != AutotuneSettings.TuneMode.VE) {
-            DelayTester.CellState state = tester.state(r, c, s.settings().testsPerCell);
-            testFrame = state == DelayTester.CellState.ENOUGH ? TEST_DONE
-                : state == DelayTester.CellState.SOME ? TEST_SOME : TEST_NONE;
-        }
         boolean locked = status == VeLearner.Status.LOCKED || status == VeLearner.Status.AUTO_LOCKED;
         boolean drifting = status == VeLearner.Status.DRIFTING;
         boolean outside = !l.isAllowed(r, c);
-        if (locked || drifting || outside || testFrame != null) {
-            Border marks = new Marks(locked, status == VeLearner.Status.AUTO_LOCKED, drifting, outside, testFrame);
+        if (locked || drifting || outside) {
+            Border marks = new Marks(locked, status == VeLearner.Status.AUTO_LOCKED, drifting, outside);
             Border current = cell.getBorder();
             cell.setBorder(current == null ? marks : BorderFactory.createCompoundBorder(current, marks));
         }
@@ -131,14 +119,11 @@ final class VeAutotuneCellMarks implements TuningTableView.CellDecorator {
         private final boolean auto;
         private final boolean drifting;
         private final boolean outside;
-        private final Color testFrame;
-
-        Marks(boolean locked, boolean auto, boolean drifting, boolean outside, Color testFrame) {
+        Marks(boolean locked, boolean auto, boolean drifting, boolean outside) {
             this.locked = locked;
             this.auto = auto;
             this.drifting = drifting;
             this.outside = outside;
-            this.testFrame = testFrame;
         }
 
         @Override
@@ -150,11 +135,6 @@ final class VeAutotuneCellMarks implements TuningTableView.CellDecorator {
                     g.setColor(OUTSIDE);
                     g.setStroke(new BasicStroke(1f));
                     g.drawLine(x, y + h - 1, x + w - 1, y);
-                }
-                if (testFrame != null) {
-                    g.setColor(testFrame);
-                    g.setStroke(new BasicStroke(2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 1f, new float[]{4, 3}, 0));
-                    g.drawRect(x + 1, y + 1, w - 3, h - 3);
                 }
                 if (drifting) {
                     g.setColor(DRIFT);

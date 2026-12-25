@@ -17,7 +17,7 @@ final class SettingsTabs {
     private SettingsTabs() {
     }
 
-    /** Learner options in sections with a kernel preview, plus the Lambda delay section; one Apply button. */
+    /** Learner options in sections with a kernel preview; one Apply button. Lambda delay has its own window. */
     static final class TuningSettingsTab extends JPanel {
         private final SettingsForm form = new SettingsForm();
         private final JComboBox<AutotuneSettings.Preset> preset = new JComboBox<>(AutotuneSettings.Preset.values());
@@ -76,24 +76,6 @@ final class SettingsTabs {
                 .number("Lean by more than %", "leanAlarmPercent", 1, 30, 0.5, null)
                 .number("At load from", "leanAlarmLoad", 0, 400, 1, null)
                 .number("For seconds", "leanAlarmSeconds", 0, 5, 0.1, null);
-            form.section("Lambda delay")
-                .number("Formula a (s)", "delayA", 0, 0.5, 0.001, "dead time = a + b / (RPM × load)")
-                .number("Formula b", "delayB", 0, 100000, 100, null)
-                .number("Sensor lag (s)", "delayLag", 0, 1, 0.005, null)
-                .check("Enrich steps", "stepEnrich", "+% VE on the 3×3 cells around the point for under a second; safe at any load")
-                .number("Enrich step %", "stepEnrichPercent", 1, 20, 0.5, null)
-                .check("Lean steps", "stepLean", "Only below the load limit and near target")
-                .number("Lean step %", "stepLeanPercent", 1, 15, 0.5, null)
-                .number("Lean steps below load", "stepLeanLoadMax", 0, 200, 1, null)
-                .number("Lean steps within % of target", "stepLeanLambdaWindowPercent", 0, 30, 0.5, null)
-                .check("Time fuel cut events (passive)", "stepFuelCut", "Changes nothing; low-load cells only")
-                .number("Tests per cell", "testsPerCell", 1, 10, 1, null)
-                .number("Fill the delay table at coverage (%)", "delayFillCoveragePercent", 30, 100, 5,
-                    "Tested cells, their neighbours and the cells between them")
-                .number("Steady before a step (s)", "delaySteadySeconds", 0.2, 5, 0.1, null);
-            JLabel noSpark = new JLabel("Spark cut steps are not offered: they leave unburned fuel in the exhaust.");
-            noSpark.setForeground(AutotunePalette.muted());
-            form.currentSection().add(noSpark, gridRow());
             form.section("Autofill rich margins")
                 .number("High load %", "autofillRichHighLoadPercent", 0, 30, 0.5, null)
                 .number("Overrun %", "autofillRichOverrunPercent", 0, 30, 0.5, null)

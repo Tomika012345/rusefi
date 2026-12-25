@@ -320,6 +320,35 @@ class AutotuneCoreTest {
     }
 
     @Test
+    void delayModelGivesPlausibleDelaysForEachLayout() {
+        // a 2.5 L six with the stock downpipe sensor
+        DelayModel stock = DelayModel.presets().get(0).model(2.5, 6, DelayModel.Sensor.CAN);
+        assertEquals(DelayModel.Feed.BANK, stock.feed);
+        double idle = stock.deadTime(800, 30);
+        double cruise = stock.deadTime(3000, 50);
+        double wot = stock.deadTime(3000, 100);
+        assertTrue(idle > 0.3 && idle < 0.8, "idle " + idle);
+        assertTrue(wot > 0.07 && wot < 0.2, "3000 rpm WOT " + wot);
+        assertTrue(cruise > wot, "less load, longer delay at the same rpm");
+        assertTrue(stock.deadTime(800, 30) - stock.deadTime(800, 100) > 0.1, "load matters a lot at idle");
+        assertTrue(stock.deadTime(4500, 30) - stock.deadTime(4500, 100) < 0.05, "and little at high rpm");
+        // a sensor further away, a turbine before it and one cylinder per sensor all add delay
+        DelayModel far = DelayModel.presets().get(3).model(2.5, 6, DelayModel.Sensor.CAN);
+        assertTrue(far.deadTime(2000, 50) > stock.deadTime(2000, 50));
+        DelayModel turbo = DelayModel.presets().get(6).model(2.5, 6, DelayModel.Sensor.CAN);
+        assertTrue(turbo.turbineVolume > 0);
+        DelayModel twin = DelayModel.presets().get(4).model(1.8, 2, DelayModel.Sensor.CAN);
+        assertTrue(twin.deadTime(900, 35) > 0.3, "big single cylinders at idle");
+        // a slower wideband adds its own delay everywhere
+        DelayModel slow = DelayModel.presets().get(0).model(2.5, 6, DelayModel.Sensor.FILTERED);
+        assertEquals(DelayModel.Sensor.FILTERED.dead - DelayModel.Sensor.CAN.dead,
+            slow.deadTime(3000, 80) - stock.deadTime(3000, 80), 1e-9);
+        double[][] table = stock.table(RPM, LOAD);
+        assertEquals(LOAD.length, table.length);
+        assertEquals(stock.deadTime(RPM[2], LOAD[5]), table[5][2], 1e-12);
+    }
+
+    @Test
     void autofillKeepsTunedCellsAndEstimatesTheRest() {
         AutotuneSettings st = AutotuneSettings.of(AutotuneSettings.Preset.REFINE);
         double[][] trueVe = EngineSimulator.naShape(RPM, LOAD);

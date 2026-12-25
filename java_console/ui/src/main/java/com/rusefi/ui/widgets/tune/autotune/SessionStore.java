@@ -26,6 +26,7 @@ public final class SessionStore {
         public double[][] learned;
         public double[][] delayTable;
         public double delayLag = Double.NaN;
+        public String delaySource;
         public long savedAt;
         public final java.util.Map<String, String> roles = new java.util.LinkedHashMap<>();
         public boolean lambdaAfr;
@@ -79,6 +80,7 @@ public final class SessionStore {
         if (s.delay().usesTable()) {
             o.put("delayTable", grid(s.delay().table()));
             o.put("delayLag", s.delay().lag());
+            o.put("delaySource", s.delay().source());
         }
         JSONObject roles = new JSONObject();
         for (java.util.Map.Entry<Roles.Role, String> e : s.roles().all().entrySet()) {
@@ -136,6 +138,7 @@ public final class SessionStore {
         if (o.get("delayTable") instanceof JSONArray) {
             s.delayTable = grid((JSONArray) o.get("delayTable"));
             s.delayLag = ((Number) o.get("delayLag")).doubleValue();
+            s.delaySource = o.get("delaySource") instanceof String ? (String) o.get("delaySource") : null;
         }
         if (o.get("savedAt") instanceof Number) {
             s.savedAt = ((Number) o.get("savedAt")).longValue();

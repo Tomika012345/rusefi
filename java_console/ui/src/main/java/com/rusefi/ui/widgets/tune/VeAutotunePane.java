@@ -48,7 +48,7 @@ public final class VeAutotunePane extends JPanel {
     // top bar
     final JToggleButton start = new JToggleButton("Start tuning");
     final JLabel status = new JLabel("Waiting for a tune");
-    private final JComboBox<VeGridView.Show> showBox = new JComboBox<>(VeGridView.Show.values());
+    private final JComboBox<VeGridView.Show> showBox = new JComboBox<>(new VeGridView.Show[]{VeGridView.Show.VE, VeGridView.Show.TARGET});
     private final JComboBox<VeGridView.Colours> coloursBox = new JComboBox<>(VeGridView.Colours.values());
     private final JComboBox<String> tableBox = new JComboBox<>();
     private final JButton tableMenu = new JButton("Table ▾");
@@ -57,8 +57,15 @@ public final class VeAutotunePane extends JPanel {
     private final JToggleButton demo = new JToggleButton("Simulator");
     // mode bar
     private final JComboBox<AutotuneSettings.Preset> presetBox = new JComboBox<>(AutotuneSettings.Preset.values());
-    private final JComboBox<String> modeBox = new JComboBox<>(new String[]{"VE", "Lambda delay", "Both"});
-    private final JLabel delayStatus = new JLabel();
+    // windows
+    private final JButton mappingButton = new JButton("Mapping…");
+    private final JButton filtersButton = new JButton("Filters…");
+    private final JButton settingsButton = new JButton("Tuning settings…");
+    private final JButton delayButton = new JButton("Lambda delay…");
+    private final JButton logButton = new JButton("Log…");
+    private final Map<String, JDialog> windows = new HashMap<>();
+    private LambdaDelayWindow delayWindow;
+    private int unreadWarnings;
     private final JButton undo = new JButton("Undo last");
     private final JButton undoMinute = new JButton("Undo last minute");
     private final JButton smoothSel = new JButton("Smooth selection…");
@@ -82,24 +89,6 @@ public final class VeAutotunePane extends JPanel {
     private final GaugeRow gauges = new GaugeRow();
     private final SidePanel side = new SidePanel();
     private final JTextArea log = new JTextArea();
-    /**
-     * As tall as the tab showing, not the tallest: the page fills the plot area's height like a table page,
-     * and the long settings tabs scroll the page only while they show.
-     */
-    private final JTabbedPane tabs = new JTabbedPane() {
-        @Override
-        public Dimension getPreferredSize() {
-            Dimension all = super.getPreferredSize();
-            Component shown = getSelectedComponent();
-            if (isPreferredSizeSet() || shown == null || getTabCount() == 0) {
-                return all;
-            }
-            Rectangle tab = getBoundsAt(0);
-            Insets insets = getInsets();
-            int header = (tab == null ? 30 : tab.height) + insets.top + insets.bottom + 6;
-            return new Dimension(all.width, Math.min(all.height, shown.getPreferredSize().height + header));
-        }
-    };
     private final SettingsTabsAccess settingsTabs;
 
     private final javax.swing.Timer timer = new javax.swing.Timer(TICK_MS, e -> tick());
@@ -136,9 +125,10 @@ public final class VeAutotunePane extends JPanel {
     private EngineSimulator simulator;
     private Autofill.Options autoUpdateOptions;
     private long lastAutoUpdateMs;
-    private DelayTester.Built delayBuilt;
     /** The driver agreed to sudden mixture changes for delay testing; asked once per console session. */
     private boolean delayTestingAgreed;
+    /** The delay tuner runs: its steps go on whether VE learning runs or not. */
+    private boolean delayTuning;
     private int delayResultsSeen;
     private double delayCoverage;
     private final long startNanos = System.nanoTime();
@@ -148,16 +138,19 @@ public final class VeAutotunePane extends JPanel {
         this.context = context;
         settingsTabs = new SettingsTabsAccess(this::applySettings, this::applyRoles);
 
-        JPanel live = buildLiveTab();
-        tabs.addTab("Live & Autotune", live);
-        tabs.addTab("Mapping", settingsTabs.mapping());
-        tabs.addTab("Filters", settingsTabs.filters());
-        tabs.addTab("Tuning settings", settingsTabs.tuning());
+        add(buildLiveTab());
         log.setEditable(false);
         log.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        tabs.addTab("Log", new JScrollPane(log));
-        tabs.addChangeListener(e -> revalidate());
-        add(tabs);
+        mappingButton.addActionListener(e -> openWindow("Mapping", settingsTabs.mapping(), new Dimension(720, 560)));
+        filtersButton.addActionListener(e -> openWindow("Filters", settingsTabs.filters(), new Dimension(760, 620)));
+        settingsButton.addActionListener(e -> openWindow("Tuning settings", settingsTabs.tuning(), new Dimension(720, 760)));
+        logButton.addActionListener(e -> {
+            unreadWarnings = 0;
+            refreshLogButton();
+            openWindow("Log", new JScrollPane(log), new Dimension(820, 480));
+        });
+        delayButton.setToolTipText("Presets, a calculator and an on-car tuner for the lambda delay table");
+        delayButton.addActionListener(e -> openDelayWindow());
         settingsTabs.load(settings, new Roles(), Collections.emptySet());
 
         addHierarchyListener(e -> {
@@ -204,12 +197,15 @@ public final class VeAutotunePane extends JPanel {
         JPanel mode = new JPanel(new FlowLayout(FlowLayout.LEADING, 6, 2));
         mode.add(new JLabel("Preset"));
         mode.add(presetBox);
-        mode.add(new JLabel("  Tune:"));
-        mode.add(modeBox);
-        mode.add(delayStatus);
         mode.add(undo);
         mode.add(undoMinute);
         mode.add(smoothSel);
+        mode.add(Box.createHorizontalStrut(12));
+        mode.add(mappingButton);
+        mode.add(filtersButton);
+        mode.add(settingsButton);
+        mode.add(delayButton);
+        mode.add(logButton);
 
         JPanel bars = new JPanel(new GridLayout(2, 1));
         bars.add(top);
@@ -241,21 +237,15 @@ public final class VeAutotunePane extends JPanel {
         live.add(sideScroll, BorderLayout.EAST);
 
         start.addItemListener(e -> {
-            if (session != null) {
-                session.setRunning(start.isSelected());
-                if (!start.isSelected()) {
-                    afterPause();
-                }
+            updateRunState();
+            if (session != null && !start.isSelected()) {
+                afterPause();
             }
             start.setText(start.isSelected() ? "Pause" : "Start tuning");
-            if (start.isSelected()) {
-                SwingUtilities.invokeLater(this::askBeforeDelayTesting);
-            }
         });
         showBox.addActionListener(e -> {
             grid.setShow((VeGridView.Show) showBox.getSelectedItem());
             showTableCard();
-            side.refreshDelayButtons();
         });
         coloursBox.addActionListener(e -> {
             grid.setColours((VeGridView.Colours) coloursBox.getSelectedItem());
@@ -294,14 +284,6 @@ public final class VeAutotunePane extends JPanel {
             s.applyPreset((AutotuneSettings.Preset) presetBox.getSelectedItem());
             applySettings(s);
         });
-        modeBox.addActionListener(e -> {
-            if (configuring) {
-                return;
-            }
-            AutotuneSettings s = settings.copy();
-            s.tuneMode = AutotuneSettings.TuneMode.values()[modeBox.getSelectedIndex()];
-            applySettings(s);
-        });
         undo.addActionListener(e -> {
             if (session != null && session.learner().undoLast()) {
                 logLine("Undid the last change");
@@ -319,9 +301,7 @@ public final class VeAutotunePane extends JPanel {
             @Override
             public void doubleClicked(int r, int c) {
                 List<int[]> one = Collections.singletonList(new int[]{r, c});
-                if (grid.shown() == VeGridView.Show.DELAY) {
-                    editDelay(one);
-                } else if (grid.shown() == VeGridView.Show.VE) {
+                if (grid.shown() == VeGridView.Show.VE) {
                     setValueDialog(one);
                 }
             }
@@ -422,6 +402,10 @@ public final class VeAutotunePane extends JPanel {
         fillDelayTableWhenCovered();
         while (warningsShown < session.warnings().size()) {
             logLine("⚠ " + session.warnings().get(warningsShown++));
+            if (!windows.containsKey("Log") || !windows.get("Log").isVisible()) {
+                unreadWarnings++;
+                refreshLogButton();
+            }
         }
     }
 
@@ -449,6 +433,9 @@ public final class VeAutotunePane extends JPanel {
         } else if (tester != null && tester.isStepping()) {
             status.setText("● DELAY TEST");
             status.setForeground(new Color(0x00897b)); // [tag:fixed_color] status/data colour with the same meaning in every theme
+        } else if (delayTuning && !start.isSelected()) {
+            status.setText("Delay tuner: " + (tester == null ? "" : tester.status()));
+            status.setForeground(new Color(0x00897b)); // [tag:fixed_color] status/data colour with the same meaning in every theme
         } else if (session.lastReason() == null) {
             status.setText("● LEARNING");
             status.setForeground(new Color(0x2e7d32)); // [tag:fixed_color] status/data colour with the same meaning in every theme
@@ -460,9 +447,6 @@ public final class VeAutotunePane extends JPanel {
             status.setText(status.getText() + " · LEAN ALARM");
             status.setForeground(new Color(0xc62828)); // [tag:fixed_color] status/data colour with the same meaning in every theme
         }
-        delayStatus.setText(settings.tuneMode == AutotuneSettings.TuneMode.VE || tester == null ? ""
-            : String.format(Locale.ROOT, "  Delay test: %s (%d measured, %d rejected, covers %.0f %%)",
-                tester.status(), tester.measuredCount(), tester.rejectedCount(), delayCoverage * 100));
         burn.setForeground(unburnedChanges > 0 ? new Color(0xe65100) : null); // [tag:fixed_color] status/data colour with the same meaning in every theme
     }
 
@@ -818,7 +802,6 @@ public final class VeAutotunePane extends JPanel {
             settingsTabs.load(settings, r, channels);
             configuring = true;
             presetBox.setSelectedItem(settings.preset);
-            modeBox.setSelectedIndex(settings.tuneMode.ordinal());
             configuring = false;
             writtenVersion = learner.version();
             unburnedChanges = 0;
@@ -866,7 +849,8 @@ public final class VeAutotunePane extends JPanel {
         }
         session.learner().importState(saved.state);
         if (saved.delayTable != null) {
-            session.delay().acceptTable(saved.delayTable, saved.delayLag);
+            session.delay().acceptTable(saved.delayTable, saved.delayLag,
+                saved.delaySource == null ? "Measured table" : saved.delaySource);
         }
         if ("Restore learned table".equals(options[choice])) {
             Map<int[], Double> m = new LinkedHashMap<>();
@@ -1034,7 +1018,6 @@ public final class VeAutotunePane extends JPanel {
             veGrid = null;
             configuring = true;
             presetBox.setSelectedItem(s.preset);
-            modeBox.setSelectedIndex(s.tuneMode.ordinal());
             configuring = false;
         }
         VeLearner l = session.learner();
@@ -1095,11 +1078,12 @@ public final class VeAutotunePane extends JPanel {
         if (start.isSelected()) {
             start.setSelected(false);
         }
+        stopDelayTuner();
     }
 
     private void afterPause() {
         saveSession();
-        if (session != null && session.delayTester() != null) {
+        if (session != null && session.delayTester() != null && !delayTuning) {
             session.delayTester().abort();
         }
     }
@@ -1109,12 +1093,11 @@ public final class VeAutotunePane extends JPanel {
         if (session != null) {
             session.setSettings(settings);
         }
-        if (start.isSelected()) {
-            SwingUtilities.invokeLater(this::askBeforeDelayTesting);
+        if (session != null) {
+            updateRunState();
         }
         configuring = true;
         presetBox.setSelectedItem(settings.preset);
-        modeBox.setSelectedIndex(settings.tuneMode.ordinal());
         configuring = false;
         settingsTabs.load(settings, roles == null ? new Roles() : roles, ini == null ? Collections.emptySet() : ini.getAllOutputChannels().keySet());
         unsubscribe();
@@ -1145,50 +1128,88 @@ public final class VeAutotunePane extends JPanel {
         }
     }
 
+    // ------------------------------------------------------------------ run state and lambda delay
+
+    /**
+     * VE learning (Start) and the delay tuner (in the delay window) run independently: the session runs while
+     * either does, the tune mode says which, and delay steps are armed only while the delay tuner runs.
+     */
+    private void updateRunState() {
+        if (session == null) {
+            return;
+        }
+        boolean ve = start.isSelected();
+        AutotuneSettings.TuneMode mode = delayTuning
+            ? (ve ? AutotuneSettings.TuneMode.BOTH : AutotuneSettings.TuneMode.LAMBDA_DELAY)
+            : AutotuneSettings.TuneMode.VE;
+        if (settings.tuneMode != mode) {
+            AutotuneSettings s = settings.copy();
+            s.tuneMode = mode;
+            settings = s;
+            session.setSettings(s);
+        }
+        session.setRunning(ve || delayTuning);
+        if (session.delayTester() != null) {
+            session.delayTester().setArmed(delayTuning);
+        }
+    }
+
     /**
      * Delay tests change the mixture suddenly, so the driver agrees once per console session before the
-     * first step; saying no keeps tuning VE only. The simulator has no car to upset.
+     * first step. The simulator has no car to upset.
      */
-    private void askBeforeDelayTesting() {
-        DelayTester tester = session == null ? null : session.delayTester();
-        if (tester == null || !start.isSelected() || settings.tuneMode == AutotuneSettings.TuneMode.VE) {
-            return;
+    private boolean startDelayTuner() {
+        if (session == null || session.delayTester() == null) {
+            JOptionPane.showMessageDialog(this, "Open a VE table first: connect to the ECU, or start the Simulator.");
+            return false;
         }
-        if (simulator != null) {
-            tester.setArmed(true);
-            return;
+        if (simulator == null && !online) {
+            JOptionPane.showMessageDialog(this, "The delay tuner needs live data from the ECU.");
+            return false;
         }
-        if (tester.isArmed()) {
-            return;
+        if (simulator == null && !roles.missingRequired().isEmpty()) {
+            JOptionPane.showMessageDialog(this, "Map these signals first: " + roles.missingRequired());
+            return false;
         }
-        if (!delayTestingAgreed) {
+        if (simulator == null && !delayTestingAgreed) {
             String text = String.format(Locale.ROOT, "<html><div style='width:420px'>"
                     + "<b>Lambda delay testing changes the mixture suddenly.</b><br><br>"
                     + "Whenever you hold rpm and load steady for about a second (two below 1500 rpm), the autotuner "
                     + "makes the mixture %.0f %% richer%s for under a second around that point and times the "
                     + "wideband's answer. The car can bog, surge or jump at each step.<br><br>"
                     + "Only test where that is safe: on a dyno or an empty road, never in traffic, and hold "
-                    + "light to medium load. Pausing, a filter (transient, shift, fuel cut) or moving off the "
-                    + "point undoes a step at once.<br><br>"
+                    + "light to medium load. Stopping the tuner, a filter (transient, shift, fuel cut) or moving off "
+                    + "the point undoes a step at once.<br><br>"
                     + "The delay table fills itself once tested points, their neighbours and the cells between "
                     + "them cover %.0f %% of it.</div></html>",
                 settings.stepEnrichPercent,
                 settings.stepLean ? String.format(Locale.ROOT, " (or %.0f %% leaner at low load)", settings.stepLeanPercent) : "",
                 settings.delayFillCoveragePercent);
-            Object[] options = {"Start delay testing", "Tune VE only"};
-            int choice = JOptionPane.showOptionDialog(this, text, "Lambda delay testing",
-                JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[1]);
+            Object[] options = {"Start delay testing", "Cancel"};
+            int choice = JOptionPane.showOptionDialog(delayWindow != null && delayWindow.isVisible() ? delayWindow : this,
+                text, "Lambda delay testing", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[1]);
             if (choice != 0) {
-                AutotuneSettings s = settings.copy();
-                s.tuneMode = AutotuneSettings.TuneMode.VE;
-                applySettings(s);
-                logLine("Delay testing not started: tuning VE only");
-                return;
+                return false;
             }
             delayTestingAgreed = true;
         }
-        tester.setArmed(true);
-        logLine("Delay testing on: hold rpm and load steady to test a point");
+        delayTuning = true;
+        updateRunState();
+        logLine("Delay tuner on: hold rpm and load steady to test a point");
+        return true;
+    }
+
+    private void stopDelayTuner() {
+        if (!delayTuning) {
+            return;
+        }
+        delayTuning = false;
+        updateRunState();
+        if (session != null && session.delayTester() != null) {
+            session.delayTester().abort();
+        }
+        logLine("Delay tuner stopped");
+        saveSession();
     }
 
     /** After each new delay result: fill the table once the results cover enough of it. */
@@ -1205,7 +1226,9 @@ public final class VeAutotunePane extends JPanel {
         DelayTester.Built built = tester.build(settings);
         delayCoverage = built.coverage;
         if (built.coverage * 100 >= settings.delayFillCoveragePercent) {
-            acceptDelayTable(built, String.format(Locale.ROOT,
+            useDelayTable(built.deadTime, built.lag, String.format(Locale.ROOT, "Tuner, %d tested cells", built.points),
+                built.measured);
+            logLine(String.format(Locale.ROOT,
                 "Lambda delay table filled from %d tested cells (covers %.0f %%): %.0f ms + %.0f/(rpm×load) s, lag %.0f ms",
                 built.points, built.coverage * 100, built.a * 1000, built.b, built.lag * 1000));
         } else {
@@ -1214,17 +1237,170 @@ public final class VeAutotunePane extends JPanel {
         }
     }
 
-    private void acceptDelayTable(DelayTester.Built built, String message) {
-        session.delay().acceptTable(built.deadTime, built.lag);
+    private boolean fillDelayTableNow() {
+        DelayTester tester = session == null ? null : session.delayTester();
+        if (tester == null) {
+            return false;
+        }
+        DelayTester.Built built = tester.build(settings);
+        Component parent = delayWindow != null && delayWindow.isVisible() ? delayWindow : this;
+        if (built.points == 0) {
+            JOptionPane.showMessageDialog(parent, "No delay test results yet.");
+            return false;
+        }
+        if (built.coverage * 100 < settings.delayFillCoveragePercent
+            && JOptionPane.showConfirmDialog(parent, String.format(Locale.ROOT,
+            "The tested points cover only %.0f %% of the table; the rest follows the fitted curve. Fill anyway?",
+            built.coverage * 100), "Lambda delay", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) {
+            return false;
+        }
+        useDelayTable(built.deadTime, built.lag, String.format(Locale.ROOT, "Tuner, %d tested cells", built.points), built.measured);
+        logLine(String.format(Locale.ROOT, "Lambda delay table filled by hand from %d tested cells (covers %.0f %%)",
+            built.points, built.coverage * 100));
+        return true;
+    }
+
+    /** The learner pairs lambda with the operating point one delay earlier: from now on with this table. */
+    private void useDelayTable(double[][] deadTime, double lag, String source, boolean[][] measured) {
+        if (session == null) {
+            return;
+        }
+        session.delay().acceptTable(deadTime, lag, source);
         AutotuneSettings s = settings.copy();
         s.useMeasuredDelayTable = true;
-        s.delayLag = built.lag;
+        s.delayLag = lag;
         settings = s;
         session.setSettings(s);
-        delayBuilt = built;
-        grid.setDelayPreview(built.deadTime, built.measured);
-        logLine(message);
         saveSession();
+    }
+
+    private void openDelayWindow() {
+        if (delayWindow == null) {
+            delayWindow = new LambdaDelayWindow(SwingUtilities.getWindowAncestor(this), new LambdaDelayWindow.Host() {
+                @Override
+                public AutotuneSession session() {
+                    return session;
+                }
+
+                @Override
+                public AutotuneSettings settings() {
+                    return settings;
+                }
+
+                @Override
+                public void applySettings(AutotuneSettings s) {
+                    VeAutotunePane.this.applySettings(s);
+                }
+
+                @Override
+                public void useDelayTable(double[][] deadTime, double lag, String source, boolean[][] measured) {
+                    VeAutotunePane.this.useDelayTable(deadTime, lag, source, measured);
+                }
+
+                @Override
+                public void resetDelayToFormula() {
+                    if (session != null) {
+                        AutotuneSettings s = settings.copy();
+                        s.useMeasuredDelayTable = false;
+                        settings = s;
+                        session.setSettings(s);
+                        session.delay().resetToGeneric(settings);
+                        logLine("Lambda delay: back to the generic formula");
+                        saveSession();
+                    }
+                }
+
+                @Override
+                public double displacementLiters() {
+                    return engineDisplacement();
+                }
+
+                @Override
+                public int cylinders() {
+                    return engineCylinders();
+                }
+
+                @Override
+                public boolean startDelayTuner() {
+                    return VeAutotunePane.this.startDelayTuner();
+                }
+
+                @Override
+                public void stopDelayTuner() {
+                    VeAutotunePane.this.stopDelayTuner();
+                }
+
+                @Override
+                public boolean isDelayTunerRunning() {
+                    return delayTuning;
+                }
+
+                @Override
+                public boolean fillDelayTableNow() {
+                    return VeAutotunePane.this.fillDelayTableNow();
+                }
+
+                @Override
+                public void clearDelayResults() {
+                    if (session != null && session.delayTester() != null && confirm("Clear all lambda delay test results?")) {
+                        session.delayTester().clearResults();
+                        delayResultsSeen = 0;
+                        delayCoverage = 0;
+                    }
+                }
+
+                @Override
+                public double delayCoverage() {
+                    return delayCoverage;
+                }
+
+                @Override
+                public void log(String line) {
+                    logLine(line);
+                }
+            });
+        }
+        delayWindow.setVisible(true);
+        delayWindow.toFront();
+    }
+
+    /** The engine's displacement (L) from the tune, for the delay presets; 2 L when the tune has none. */
+    private double engineDisplacement() {
+        ConfigurationImage image = context.getCurrentConfigurationImage();
+        if (ini == null || image == null || !ini.findIniField("displacement").isPresent()) {
+            return 2.0;
+        }
+        double v = number("displacement", image, 2.0);
+        return v > 0.05 && v < 20 ? v : 2.0;
+    }
+
+    private int engineCylinders() {
+        ConfigurationImage image = context.getCurrentConfigurationImage();
+        if (ini == null || image == null || !ini.findIniField("cylindersCount").isPresent()) {
+            return 4;
+        }
+        double v = number("cylindersCount", image, 4);
+        return v >= 1 && v <= 16 ? (int) Math.round(v) : 4;
+    }
+
+    /** One window per name, made on first use and kept, so its state survives closing it. */
+    private void openWindow(String name, JComponent content, Dimension size) {
+        JDialog w = windows.get(name);
+        if (w == null) {
+            w = new JDialog(SwingUtilities.getWindowAncestor(this), "VE autotune: " + name, Dialog.ModalityType.MODELESS);
+            w.setDefaultCloseOperation(WindowConstants.HIDE_ON_CLOSE);
+            w.setContentPane(content);
+            w.setSize(size);
+            w.setLocationRelativeTo(this);
+            windows.put(name, w);
+        }
+        w.setVisible(true);
+        w.toFront();
+    }
+
+    private void refreshLogButton() {
+        logButton.setText(unreadWarnings == 0 ? "Log…" : "Log (" + unreadWarnings + " ⚠)…");
+        logButton.setForeground(unreadWarnings == 0 ? null : new Color(0xe65100)); // [tag:fixed_color] status/data colour with the same meaning in every theme
     }
 
     private void burnToFlash() {
@@ -1332,10 +1508,6 @@ public final class VeAutotunePane extends JPanel {
             return m;
         }
         VeLearner l = session.learner();
-        if (grid.shown() == VeGridView.Show.DELAY) {
-            add(m, "Edit lambda delay…", () -> editDelay(sel));
-            return m;
-        }
         boolean anyLocked = false;
         boolean anyUnlocked = false;
         for (int[] rc : sel) {
@@ -1387,10 +1559,6 @@ public final class VeAutotunePane extends JPanel {
         m.addSeparator();
         add(m, "Revert to session start", () -> l.revertCells(now(), sel));
         add(m, "Reset statistics", () -> l.resetStatistics(sel));
-        add(m, "Edit lambda delay…", () -> {
-            showBox.setSelectedItem(VeGridView.Show.DELAY);
-            editDelay(sel);
-        });
         return m;
     }
 
@@ -1449,27 +1617,6 @@ public final class VeAutotunePane extends JPanel {
         }
     }
 
-    private void editDelay(List<int[]> sel) {
-        if (session == null) {
-            return;
-        }
-        if (delayBuilt == null) {
-            delayBuilt = session.delayTester().build(settings);
-            grid.setDelayPreview(delayBuilt.deadTime, delayBuilt.measured);
-        }
-        int[] f = sel.get(0);
-        String s = JOptionPane.showInputDialog(this, "Dead time (ms)", String.format(Locale.ROOT, "%.0f", delayBuilt.deadTime[f[0]][f[1]] * 1000));
-        Double v = parse(s);
-        if (v != null) {
-            for (int[] rc : sel) {
-                delayBuilt.deadTime[rc[0]][rc[1]] = v / 1000;
-                delayBuilt.measured[rc[0]][rc[1]] = true;
-            }
-            acceptDelayTable(delayBuilt, String.format(Locale.ROOT, "Set the lambda delay of %d cells to %.0f ms", sel.size(), v));
-            repaintTables();
-        }
-    }
-
     void logLine(String text) {
         String stamp = new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date());
         log.append(stamp + "  " + text + "\n");
@@ -1487,8 +1634,6 @@ public final class VeAutotunePane extends JPanel {
         final JPanel hints = new JPanel(new GridLayout(0, 1));
         final JLabel stats = new JLabel();
         final JLabel selection = new JLabel();
-        final JPanel delayButtons = new JPanel(new GridLayout(0, 2, 4, 2));
-        final JLabel delayCoverageLabel = new JLabel();
         final JButton lock = new JButton("Lock");
         final JButton unlock = new JButton("Unlock");
         final JButton lockTuned = new JButton("Lock tuned");
@@ -1510,21 +1655,6 @@ public final class VeAutotunePane extends JPanel {
             JPanel h = box("Hints");
             h.add(hints);
             add(h);
-            JPanel d = box("Lambda delay");
-            d.add(delayCoverageLabel);
-            String[][] names = {
-                {"Fill now", "Fills the table from the results so far, without waiting for the coverage"},
-                {"Smooth", "Smooths the cells that were not tested towards their neighbours"},
-                {"Reset", "Back to the generic formula; the test results are kept"},
-                {"Clear", "Deletes every delay test result"}};
-            for (String[] n : names) {
-                JButton b = new JButton(n[0]);
-                b.setToolTipText(n[1]);
-                b.addActionListener(e -> delayAction(n[0]));
-                delayButtons.add(b);
-            }
-            d.add(delayButtons);
-            add(d);
             JPanel st = box("Stats");
             st.add(stats);
             add(st);
@@ -1552,7 +1682,6 @@ public final class VeAutotunePane extends JPanel {
                     logLine("Locked " + session.learner().lockTuned() + " tuned cells");
                 }
             });
-            refreshDelayButtons();
         }
 
         private JPanel box(String title) {
@@ -1574,10 +1703,6 @@ public final class VeAutotunePane extends JPanel {
             p.setBorder(BorderFactory.createTitledBorder(title));
             p.setAlignmentX(LEFT_ALIGNMENT);
             return p;
-        }
-
-        void refreshDelayButtons() {
-            // the buttons work in every view; the delay view shows what they changed
         }
 
         void refresh() {
@@ -1621,16 +1746,8 @@ public final class VeAutotunePane extends JPanel {
                 }
                 revalidate();
             }
-            DelayTester t = session.delayTester();
-            delayCoverageLabel.setText(String.format(Locale.ROOT,
-                "<html><div style='width:230px'>%s<br>Tested points cover %.0f %% of the table (fills at %.0f %%)</div></html>",
-                session.delay().usesTable() ? "Using the measured table" : "Using the generic formula",
-                delayCoverage * 100, settings.delayFillCoveragePercent));
-            stats.setText(String.format(Locale.ROOT, "<html><div style='width:230px'>Learning time %.0f s<br>Changes %d · unburned %d<br>Delay: %s%s",
-                session.learningSeconds(), session.learner().history().size(), unburnedChanges,
-                session.delay().usesTable() ? "measured table" : String.format(Locale.ROOT, "%.0f ms + %.0f/(rpm×load) s, lag %.0f ms",
-                    settings.delayA * 1000, settings.delayB, settings.delayLag * 1000),
-                t == null ? "" : String.format(Locale.ROOT, "<br>Delay tests %d, rejected %d", t.measuredCount(), t.rejectedCount())) + "</div></html>");
+            stats.setText(String.format(Locale.ROOT, "<html><div style='width:230px'>Learning time %.0f s<br>Changes %d · unburned %d</div></html>",
+                session.learningSeconds(), session.learner().history().size(), unburnedChanges));
             List<int[]> sel = selection();
             if (sel.isEmpty()) {
                 selection.setText("Click or drag on the grid");
@@ -1643,49 +1760,6 @@ public final class VeAutotunePane extends JPanel {
             }
         }
 
-        private void delayAction(String name) {
-            if (session == null) {
-                return;
-            }
-            switch (name) {
-                case "Fill now": {
-                    DelayTester.Built built = session.delayTester().build(settings);
-                    if (built.points == 0) {
-                        JOptionPane.showMessageDialog(VeAutotunePane.this, "No delay test results yet.");
-                        break;
-                    }
-                    if (built.coverage * 100 < settings.delayFillCoveragePercent && !confirm(String.format(Locale.ROOT,
-                        "The tested points cover only %.0f %% of the table; the rest follows the fitted curve. Fill anyway?",
-                        built.coverage * 100))) {
-                        break;
-                    }
-                    acceptDelayTable(built, String.format(Locale.ROOT, "Lambda delay table filled by hand from %d tested cells (covers %.0f %%)",
-                        built.points, built.coverage * 100));
-                    break;
-                }
-                case "Smooth":
-                    if (delayBuilt != null) {
-                        DelayTester.smooth(delayBuilt);
-                        acceptDelayTable(delayBuilt, "Smoothed the untested cells of the delay table");
-                        repaintTables();
-                    }
-                    break;
-                case "Reset":
-                    session.delay().resetToGeneric(settings);
-                    delayBuilt = null;
-                    grid.setDelayPreview(null, null);
-                    logLine("Lambda delay reset to the generic formula");
-                    break;
-                default:
-                    if (confirm("Clear all lambda delay test results?")) {
-                        session.delayTester().clearResults();
-                        delayBuilt = null;
-                        delayResultsSeen = 0;
-                        delayCoverage = 0;
-                        grid.setDelayPreview(null, null);
-                    }
-            }
-        }
     }
 
     private Double lastAutofillAccuracy;

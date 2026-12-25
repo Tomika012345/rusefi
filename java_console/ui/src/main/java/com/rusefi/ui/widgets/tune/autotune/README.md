@@ -8,30 +8,30 @@ page. Learning pauses while another page or tab shows and continues when you com
 The VE and target tables are Tuning's own table editor: select one or many cells, type, use + − × ÷ =, the wheel,
 Interpolate and Smooth exactly as on the VE page; hand edits are undone with Tuning's undo, and the autotuner takes
 them over as its new values. Right-click cells to lock or unlock them (the autotuner never changes a locked cell,
-you still can), set their authority or allowed area, or revert them. Locked
-cells have a blue frame with a padlock (a corner tab in narrow cells), drifting cells an orange frame, delay test
-cells a dashed frame; a cell's tooltip shows its statistics. The simulator's table and the lambda delay table,
-which Tuning has no editor for, show in the autotuner's own grid.
+you still can), set their authority or allowed area, or revert them. Locked cells have a blue frame with a
+padlock (a corner tab in narrow cells), drifting cells an orange frame; a cell's tooltip shows its statistics. The
+simulator's table, which Tuning has no editor for, shows in the autotuner's own grid.
 
 Learned values go to ECU RAM through Tuning's working tune, so Tuning's write mode, undo and autosave apply.
 Nothing is burned to flash unless you press **Burn to flash…**.
 
-## Tabs
+## The page and its windows
 
-* **Live & Autotune**: Start / Pause, status (● LEARNING, ● DELAY TEST or why learning is off), what the grid shows
-  (VE, target λ/AFR, lambda delay in ms), VE or tuning-status colours, the Table ▾ menu (reload, backup, backups
-  folder, test write, table info), Revert VE and Burn to flash…. Below that: preset, `Tune: VE | Lambda delay | Both`,
-  Undo last, Undo last minute and Smooth selection…; a 12 s lambda chart shaded by the reason learning was off,
-  with the autotuner's tiles beside it (λ vs target, VE error, status, tuned cells; click one to change it); the
+* **The page**: Start / Pause, status (● LEARNING or why learning is off), what the table shows (VE or target
+  λ/AFR), VE or tuning-status colours, the Table ▾ menu (reload, backup, backups folder, test write, table info),
+  Revert VE and Burn to flash…. Below that: preset, Undo last, Undo last minute, Smooth selection… and the window
+  buttons; a 12 s lambda chart shaded by the reason learning was off, with the autotuner's tiles beside it; the
   table; a side panel with coverage, Autofill…, cell counts, risks, hints, stats and Lock / Unlock / Lock tuned.
-  RPM, load and TPS show on Tuning's gauge strip and as the table's live dot.
-* **Mapping**: which output channel plays which role. Saved per firmware signature.
-* **Filters**: hold-off per condition, thresholds, custom filters such as `clt > 60` (require or block, with a
+* **Mapping…**: which output channel plays which role. Saved per firmware signature.
+* **Filters…**: hold-off per condition, thresholds, custom filters such as `clt > 60` (require or block, with a
   hold time) and the INI's own VeAnalyze filters.
-* **Tuning settings**: crediting, correction, averaging, strength, authority (step, total, direction, idle and
-  high-load regions), smoothing while learning (with a kernel preview), tuned / auto-lock / drift, lean alarm,
-  lambda delay and autofill margins. Presets: Safe first drive (default), Rough-in, Refine, Maintain, Custom.
-* **Log**: what happened and every warning.
+* **Tuning settings…**: crediting, correction, averaging, strength, authority (step, total, direction, idle and
+  high-load regions), smoothing while learning (with a kernel preview), tuned / auto-lock / drift, lean alarm
+  and autofill margins. Presets: Safe first drive (default), Rough-in, Refine, Maintain, Custom.
+* **Lambda delay…**: the delay table, below.
+* **Log…**: what happened and every warning; the button shows unread warnings.
+
+Each window opens next to the console and keeps its state when closed.
 
 Without an ECU, the **Simulator** button runs a demo session on a simulated engine with a hidden "true" VE.
 
@@ -49,23 +49,31 @@ richer-only changes; undo / revert; sessions saved to `~/.rusEFI/autotune` and o
 
 ## Lambda delay
 
-By default the delay is `a + b / (RPM × load)` plus a first-order sensor lag (a = 30 ms, b = 7400, lag 80 ms):
-the engine cycle and the sensor make up `a`, the exhaust's travel to the sensor `b / (RPM × load)`. At the same
-rpm the load matters most at low rpm (100 ms and more near idle), little above about 3500 rpm.
+The learner pairs each lambda reading with the rpm and load from one delay earlier. Everything about that delay is
+in the **Lambda delay…** window: the table on the right (dead time in ms; bold = tested on the car, italic =
+preview or filled; double-click to set cells), Smooth and Back to the generic formula below it, and three ways to
+set it on the left:
 
-With `Tune: Lambda delay` or `Both`, pressing Start first asks once per console session whether sudden mixture
-changes are acceptable: each step can make the car bog, surge or jump. Saying no keeps tuning VE only. After that,
-any point you hold steady is tested: once rpm and load stay within 0.4 of a cell for the steady time (twice as long
-below 1500 rpm), the VE of the 3×3 cells around it goes up 8 % for under a second (optionally down at low load), and
-both edges of the wideband's answer are fitted as first order plus dead time from the 25 % / 75 % crossings. A cell
-is tested until it has enough results; fuel cuts are timed passively. Pausing, a filter or moving off the point
-undoes a step at once. Measured times include the RAM write latency of the connection.
+* **Presets**: stock car with the sensor in the downpipe, close-coupled stock sensor, race car with the sensor at
+  the collector joint or far down the exhaust, Harley / V-twin head pipe, motorcycle inline-4, turbo with the
+  sensor in the downpipe, open exhaust turbo with a short dump pipe, single cylinder. Pipe sizes follow the tune's
+  displacement and cylinder count; pick the wideband's link (analog, CAN, slow/filtered).
+* **Calculator**: the same model from your answers: displacement, cylinders, which cylinders reach the sensor,
+  header length and diameter, merge-to-sensor length and diameter, turbo and turbine volume, wideband link and
+  exhaust temperatures. Dead time = sensor + 1.25 engine cycles + 0.7 × the exhaust's travel time at the flow set
+  by rpm, load and exhaust temperature (`DelayModel`).
+* **Tuner**: measures it on the car. Starting it asks once per console session whether sudden mixture changes are
+  acceptable (each step can make the car bog, surge or jump). Then any point you hold steady is tested: once rpm
+  and load stay within 0.4 of a cell for the steady time (twice as long below 1500 rpm), the VE of the 3×3 cells
+  around it goes up 8 % for under a second (optionally down at low load), and both edges of the wideband's answer
+  are fitted as first order plus dead time from the 25 % / 75 % crossings. Fuel cuts are timed passively. After
+  each result the table is rebuilt from a fit of `a + b / (RPM × load)` plus each tested cell's remaining error
+  spread to nearby cells; once tested cells, their neighbours and the cells between them cover 75 % (a setting) it
+  is used at once. Fill now, Clear results and the step settings are on the same tab. The tuner runs whether VE
+  learning runs or not, and stops when the page is left. Measured times include the RAM write latency.
 
-After each result the table is rebuilt: a fit of `a + b / (RPM × load)` to all results, plus each tested cell's
-remaining error spread to cells up to about three cells away. Coverage counts tested cells, their neighbours and the
-cells inside the outline of the tested points. Once it reaches 75 % (a tuning setting) the table is filled and used
-at once; later results refill it. **Fill now** fills it earlier, **Smooth** evens out the untested cells, **Reset**
-goes back to the formula and **Clear** deletes the results. In the delay view, bold cells are tested.
+Until a table is set, the generic formula `a + b / (RPM × load)` with lag applies (a = 30 ms, b = 7400, lag
+80 ms). The table and where it came from are saved with the session.
 
 ## Autofill
 
@@ -78,5 +86,5 @@ check. The prompts and rich margins follow the handoff document. Tuned and locke
 `autotune/` holds the engine (no Swing in the core classes): `AutotuneSession`, `VeLearner`, `ExclusionFilter`,
 `CustomFilter`, `LambdaDelay`, `DelayTester`, `Autofill`, `Coverage`, `ResidualHints`, `Roles`, `AutotuneSettings`,
 `SessionStore`, `EngineSimulator`, plus the views (`VeGridView`, `LambdaChart`, `GaugeRow`, `SettingsTabs`,
-`AutofillDialog`). The tab itself is `../VeAutotunePane.java`. Tests: `AutotuneCoreTest`, and
-`VeAutotuneDemoScreenshot` renders the tabs with the simulator.
+`AutofillDialog`, `LambdaDelayWindow`, `DelayModel`). The page itself is `../VeAutotunePane.java`. Tests: `AutotuneCoreTest`, and
+`VeAutotuneDemoScreenshot` renders the page and its windows with the simulator.

@@ -160,7 +160,9 @@ public final class LambdaChart extends JComponent {
         public Lights() {
             super(new GridLayout(0, 2, 6, 0));
             for (ExclusionFilter.Reason r : ExclusionFilter.Reason.values()) {
-                if (r == ExclusionFilter.Reason.PAUSED || r == ExclusionFilter.Reason.NO_DATA) {
+                // delay steps belong to the lambda delay window, which shows its own status
+                if (r == ExclusionFilter.Reason.PAUSED || r == ExclusionFilter.Reason.NO_DATA
+                    || r == ExclusionFilter.Reason.DELAY_STEP) {
                     continue;
                 }
                 JLabel l = new JLabel("● " + r.label);

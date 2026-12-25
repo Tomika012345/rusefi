@@ -153,6 +153,58 @@ class VeAutotunePageTest {
     }
 
     @Test
+    void pageHasNoLambdaDelayControlsOnlyItsButton() throws Throwable {
+        IniFileModel ini = ini();
+        SwingUtilities.invokeAndWait(() -> {
+            UIContext context = new UIContext();
+            context.setOfflineMode(true);
+            context.setIniFileModelForOffline(ini);
+            context.fireConfigImageChanged(image());
+            VeAutotunePane pane = new VeAutotunePane(context);
+            pane.tick();
+            java.util.List<String> texts = new java.util.ArrayList<>();
+            collectTexts(pane, texts);
+            assertTrue(texts.contains("Lambda delay…"), texts.toString());
+            for (String t : new String[]{"Mapping…", "Filters…", "Tuning settings…", "Log…"}) {
+                assertTrue(texts.contains(t), t);
+            }
+            for (String t : texts) {
+                if (!t.equals("Lambda delay…")) {
+                    assertFalse(t.toLowerCase(java.util.Locale.ROOT).contains("delay"), "on the page: " + t);
+                }
+            }
+            assertFalse(containsTabs(pane), "windows instead of tabs");
+        });
+    }
+
+    private static void collectTexts(Container c, java.util.List<String> out) {
+        for (Component k : c.getComponents()) {
+            if (k instanceof AbstractButton) {
+                out.add(((AbstractButton) k).getText());
+            } else if (k instanceof JLabel) {
+                out.add(((JLabel) k).getText());
+            } else if (k instanceof JComboBox) {
+                JComboBox<?> box = (JComboBox<?>) k;
+                for (int i = 0; i < box.getItemCount(); i++) {
+                    out.add(String.valueOf(box.getItemAt(i)));
+                }
+            }
+            if (k instanceof Container) {
+                collectTexts((Container) k, out);
+            }
+        }
+    }
+
+    private static boolean containsTabs(Container c) {
+        for (Component k : c.getComponents()) {
+            if (k instanceof JTabbedPane || (k instanceof Container && containsTabs((Container) k))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Test
     void storedCellsFollowTheShownOrientation() throws Throwable {
         IniFileModel ini = ini();
         SwingUtilities.invokeAndWait(() -> {
