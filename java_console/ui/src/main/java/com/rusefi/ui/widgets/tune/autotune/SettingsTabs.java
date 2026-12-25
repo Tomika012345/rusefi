@@ -216,7 +216,6 @@ final class SettingsTabs {
                 .number("Cranking below RPM", "crankingRpm", 0, 2000, 10, null)
                 .number("Wideband valid from λ", "lambdaMin", 0.3, 1, 0.01, null)
                 .number("Lambda out of range above", "lambdaMax", 1, 3, 0.01, null)
-                .number("Fuel-cut recovery: within % of target", "fuelCutRecoveryPercent", 0.5, 30, 0.5, null)
                 .number("Transient: TPS faster than %/s", "tpsRateMax", 1, 1000, 1, null)
                 .number("Transient: MAP faster than kPa/s", "mapRateMax", 1, 2000, 1, null)
                 .number("Transient: RPM faster than rpm/s", "rpmRateMax", 10, 20000, 10, null)

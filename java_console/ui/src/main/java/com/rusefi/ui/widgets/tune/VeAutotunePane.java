@@ -65,10 +65,10 @@ public final class VeAutotunePane extends JPanel {
     private final Map<String, JDialog> windows = new HashMap<>();
     private LambdaDelayWindow delayWindow;
     private int unreadWarnings;
-    // lock tools, shown with the table editor's own tools
-    private final JButton lockButton = new JButton("Lock");
-    private final JButton unlockButton = new JButton("Unlock");
-    private final JButton lockTunedButton = new JButton("Lock tuned");
+    /** The simulator's VE table in Tuning's editor, while the simulator runs. */
+    private SimulatorVeTable simTable;
+    private TuningTableView simView;
+    private long lastSimWriteMs;
 
     /** The simulator's table and the lambda delay table, which Tuning has no editor for. */
     final VeGridView grid = new VeGridView();
@@ -295,28 +295,6 @@ public final class VeAutotunePane extends JPanel {
             s.applyPreset((AutotuneSettings.Preset) presetBox.getSelectedItem());
             applySettings(s);
         });
-        lockButton.setToolTipText("The autotuner never changes the selected cells; you still can");
-        lockButton.addActionListener(e -> {
-            if (session != null) {
-                session.learner().setLocked(selection(), true);
-                repaintTables();
-            }
-        });
-        unlockButton.setToolTipText("The autotuner may change the selected cells again");
-        unlockButton.addActionListener(e -> {
-            if (session != null) {
-                session.learner().setLocked(selection(), false);
-                repaintTables();
-            }
-        });
-        lockTunedButton.setToolTipText("Locks every cell the autotuner has finished");
-        lockTunedButton.addActionListener(e -> {
-            if (session != null) {
-                logLine("Locked " + session.learner().lockTuned() + " tuned cells");
-                repaintTables();
-            }
-        });
-
         grid.setActions(new VeGridView.Actions() {
             @Override
             public void doubleClicked(int r, int c) {
@@ -649,6 +627,15 @@ public final class VeAutotunePane extends JPanel {
         lastUnitCheckMs = 0;
     }
 
+    TuningTableView simViewForTests() {
+        return simView;
+    }
+
+    void refreshSimulatorTableForTests() {
+        lastSimWriteMs = 0;
+        refreshSimulatorTable();
+    }
+
     TuningTableView veViewForTests() {
         return veView;
     }
@@ -676,31 +663,112 @@ public final class VeAutotunePane extends JPanel {
         if (hasVeCard) {
             veView.setCellDecorator(marks);
             veView.setCellMenu(this::cellMenu);
-            veView.addToolbarButtons(lockButton, unlockButton, lockTunedButton);
+            veView.addToolbarButtons(lockButtons());
             tableSlot.add(veContent, "ve");
         }
         showTableCard();
     }
 
-    /** The VE table shows in Tuning's editor; the simulator's in the autotuner's grid. */
+    /** The simulator's table or the ECU's VE table, both in Tuning's editor; the grid only without either. */
     private void showTableCard() {
-        tableCards.show(tableSlot, hasVeCard && !demo.isSelected() ? "ve" : "grid");
+        String card = demo.isSelected() && simView != null ? "sim" : hasVeCard ? "ve" : "grid";
+        tableCards.show(tableSlot, card);
         tableSlot.revalidate();
         tableSlot.repaint();
     }
 
+    /** The editor showing now, or null while only the grid shows. */
+    private TuningTableView activeView() {
+        if (demo.isSelected()) {
+            return simView;
+        }
+        return hasVeCard ? veView : null;
+    }
+
+    /** Lock, Unlock and Lock tuned for one editor's toolbar; they act on that editor's selection. */
+    private AbstractButton[] lockButtons() {
+        JButton lock = new JButton("Lock");
+        lock.setToolTipText("The autotuner never changes the selected cells; you still can");
+        lock.addActionListener(e -> {
+            if (session != null) {
+                session.learner().setLocked(selection(), true);
+                repaintTables();
+            }
+        });
+        JButton unlock = new JButton("Unlock");
+        unlock.setToolTipText("The autotuner may change the selected cells again");
+        unlock.addActionListener(e -> {
+            if (session != null) {
+                session.learner().setLocked(selection(), false);
+                repaintTables();
+            }
+        });
+        JButton tuned = new JButton("Lock tuned");
+        tuned.setToolTipText("Locks every cell the autotuner has finished");
+        tuned.addActionListener(e -> {
+            if (session != null) {
+                logLine("Locked " + session.learner().lockTuned() + " tuned cells");
+                repaintTables();
+            }
+        });
+        return new AbstractButton[]{lock, unlock, tuned};
+    }
+
+    /** The simulator's table in the editor: the learner's values, the autotuner's marks and tools. */
+    private void showSimulatorTable() {
+        if (simView != null) {
+            tableSlot.remove(simView.getContent());
+        }
+        VeLearner l = session.learner();
+        simTable = new SimulatorVeTable(l.rpmAxis, l.loadAxis, l.values());
+        simView = new TuningTableView("Simulator VE", false, new com.rusefi.core.preferences.storage.Node());
+        simView.displayTable(simTable.ini, SimulatorVeTable.TABLE, simTable.image);
+        simView.setCellDecorator(marks);
+        simView.setCellMenu(this::cellMenu);
+        simView.addToolbarButtons(lockButtons());
+        // a hand edit in the editor: the learner takes the values, as for an edit of the ECU's table
+        simView.setOnEdit(() -> {
+            if (session != null && simTable != null) {
+                session.learner().adoptExternalValues(simTable.read());
+                logLine("Simulator VE edited by hand; took the new values, kept the statistics");
+            }
+        });
+        tableSlot.add(simView.getContent(), "sim");
+        lastSimWriteMs = 0;
+    }
+
+    /** The learner's latest values into the simulator's editor, a few times a second. */
+    private void refreshSimulatorTable() {
+        long t = System.currentTimeMillis();
+        if (simTable == null || simView == null || t - lastSimWriteMs < 250) {
+            return;
+        }
+        lastSimWriteMs = t;
+        if (simTable.write(session.learner().values())) {
+            simView.refreshValues();
+        }
+    }
+
+    private void hideSimulatorTable() {
+        if (simView != null) {
+            tableSlot.remove(simView.getContent());
+        }
+        simView = null;
+        simTable = null;
+    }
+
     private boolean editorShown() {
-        return hasVeCard && !demo.isSelected();
+        return activeView() != null;
     }
 
     /** The selected cells, {row, column} of the VE table, in whichever view shows it. */
     List<int[]> selection() {
-        return editorShown() ? veView.getSelectedStoredCells() : grid.selection();
+        return editorShown() ? activeView().getSelectedStoredCells() : grid.selection();
     }
 
     private void selectAll() {
         if (editorShown()) {
-            veView.selectAllCells();
+            activeView().selectAllCells();
         } else {
             grid.selectAll();
         }
@@ -722,6 +790,9 @@ public final class VeAutotunePane extends JPanel {
         grid.repaint();
         if (veView != null) {
             veView.repaintCells();
+        }
+        if (simView != null) {
+            simView.repaintCells();
         }
     }
 
@@ -1044,11 +1115,13 @@ public final class VeAutotunePane extends JPanel {
         roles.setLambdaAfr(false, 14.7);
         unsubscribe();
         start.setEnabled(true);
+        showSimulatorTable();
         logLine("Simulator demo: hidden true VE peaks near 4500 rpm; delay 0.04 + 9000/(rpm×MAP) s, lag 60 ms. Nothing is written to the ECU.");
     }
 
     private void stopDemo() {
         simulator = null;
+        hideSimulatorTable();
         start.setSelected(false);
         protocol = null;
         ini = null;
@@ -1080,6 +1153,7 @@ public final class VeAutotunePane extends JPanel {
         if (simulator.routeDone()) {
             simulator.newRoute(System.nanoTime());
         }
+        refreshSimulatorTable();
         updateCards();
         settingsTabs.live(lastFrame);
         periodic();

@@ -56,6 +56,7 @@ public final class AutotuneSession {
     private double prevTps = Double.NaN;
     private double lastSampleTime = Double.NaN;
     private double lastFactor = Double.NaN;
+    private double lastFuelCutTime = Double.NaN;
     private double learningSeconds;
     private double drivingSeconds;
     private double tunedDrivingSeconds;
@@ -193,9 +194,19 @@ public final class AutotuneSession {
         }
 
         ExclusionFilter.Reason reason = filter.check(s, settings, extras);
+        // [tag:fuel_cut_exhaust_wait] after a fuel cut the exhaust up to the sensor is full of air: the
+        // wideband reads lean for about one lambda delay, whatever the VE. Time-based, so it ends even when the
+        // table is far off (waiting for lambda to come near target could block learning for good).
+        if (filter.activeConditions().contains(ExclusionFilter.Reason.FUEL_CUT)) {
+            lastFuelCutTime = t;
+        } else if (reason == null && Double.isFinite(lastFuelCutTime)
+            && t - lastFuelCutTime < delay.deadTime(rpm, load) + 3 * delay.lag()) {
+            // dead time plus three sensor time constants: about 95 % of the way back
+            reason = ExclusionFilter.Reason.FUEL_CUT;
+        }
         boolean stepping = delayTester != null && delayTester.isStepping();
         boolean changed = false;
-        if (reason != ExclusionFilter.Reason.FUEL_CUT && reason != ExclusionFilter.Reason.FUEL_CUT_RECOVERY
+        if (reason != ExclusionFilter.Reason.FUEL_CUT
             && Double.isFinite(s.lambda()) && Double.isFinite(s.target())) {
             learner.checkLean(t, load, s.lambda(), s.target());
         }

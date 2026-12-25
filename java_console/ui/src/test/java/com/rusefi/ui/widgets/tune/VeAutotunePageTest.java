@@ -273,6 +273,45 @@ class VeAutotunePageTest {
         });
     }
 
+    @Test
+    void simulatorRunsOnTheTableEditor() throws Throwable {
+        SwingUtilities.invokeAndWait(() -> {
+            UIContext context = new UIContext();
+            context.setOfflineMode(true);
+            VeAutotunePane pane = new VeAutotunePane(context);
+            button(pane, "Simulator").doClick();
+            TuningTableView view = pane.simViewForTests();
+            assertNotNull(view, "the simulator's table is in Tuning's editor");
+            JTable table = view.getTableForTests();
+            assertEquals(16, table.getRowCount());
+            assertEquals("60.0", table.getValueAt(0, 1).toString());
+
+            java.util.List<String> toolbar = new java.util.ArrayList<>();
+            collectTexts(view.getContent(), toolbar);
+            assertTrue(toolbar.containsAll(java.util.Arrays.asList("Smooth", "Lock", "Unlock", "Lock tuned")), toolbar.toString());
+
+            // learning shows in the editor
+            button(pane, "Start tuning").doClick();
+            for (int i = 0; i < 400; i++) {
+                pane.tick();
+            }
+            pane.refreshSimulatorTableForTests();
+            double[][] learned = pane.session.learner().values();
+            int[] cell = view.toStoredCell(15, 1);
+            assertEquals(learned[cell[0]][cell[1]], Double.parseDouble(table.getValueAt(15, 1).toString()), 0.051);
+
+            // the editor's selection drives the lock tools; a hand edit reaches the learner
+            table.changeSelection(0, 1, false, false);
+            button(view.getContent(), "Lock").doClick();
+            int[] top = view.toStoredCell(0, 1);
+            assertTrue(pane.session.learner().isLocked(top[0], top[1]));
+            table.setValueAt(77.0, 0, 1);
+            assertEquals(77.0, pane.session.learner().value(top[0], top[1]), 1e-6);
+            button(pane, "Simulator").doClick();
+            assertNull(pane.simViewForTests(), "gone when the simulator stops");
+        });
+    }
+
     private static AbstractButton button(Container c, String text) {
         for (Component k : c.getComponents()) {
             if (k instanceof AbstractButton && text.equals(((AbstractButton) k).getText())) {

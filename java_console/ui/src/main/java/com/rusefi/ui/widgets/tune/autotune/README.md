@@ -10,7 +10,7 @@ Interpolate and Smooth exactly as on the VE page; hand edits are undone with Tun
 them over as its new values. Right-click cells to lock or unlock them (the autotuner never changes a locked cell,
 you still can), set their authority or allowed area, or revert them. Locked cells have a blue frame with a
 padlock (a corner tab in narrow cells), drifting cells an orange frame; a cell's tooltip shows its statistics. The
-simulator's table, which Tuning has no editor for, shows in the autotuner's own grid.
+simulator's table shows in the same editor, from a one-table INI kept in memory (`SimulatorVeTable`).
 
 Learned values go to ECU RAM through Tuning's working tune, so Tuning's write mode, undo and autosave apply.
 Nothing is burned to flash unless you press **Burn to flash…**.
@@ -26,7 +26,8 @@ Nothing is burned to flash unless you press **Burn to flash…**.
   side panel with coverage, Autofill…, cell counts, risks and hints. The target table is its own Tuning page.
 * **Mapping…**: which output channel plays which role. Saved per firmware signature.
 * **Filters…**: a tick box per condition (unticked: it never stops learning, shown as "off" on the page) with
-  its hold-off, the thresholds, custom filters such as `clt > 60` (require or block, with a
+  its hold-off; after a fuel cut learning also waits one lambda delay at that point (dead time + 3 × lag) for the
+  air in the exhaust to pass the sensor, by time, not by lambda, so a far-off table cannot block it; the thresholds, custom filters such as `clt > 60` (require or block, with a
   hold time) and the INI's own VeAnalyze filters.
 * **Tuning settings…**: crediting, correction, averaging, strength, authority (step, total, direction, idle and
   high-load regions), smoothing while learning (with a kernel preview), tuned / auto-lock / drift, lean alarm

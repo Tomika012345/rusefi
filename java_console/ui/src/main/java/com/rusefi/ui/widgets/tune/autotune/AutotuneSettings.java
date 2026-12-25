@@ -106,7 +106,6 @@ public final class AutotuneSettings {
     public double crankingRpm = 400;
     public double lambdaMin = 0.6;
     public double lambdaMax = 1.6;
-    public double fuelCutRecoveryPercent = 5;
     public double tpsRateMax = 40;      // %/s
     public double mapRateMax = 60;      // kPa/s
     public double rpmRateMax = 1000;    // rpm/s

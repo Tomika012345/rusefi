@@ -182,30 +182,58 @@ class AutotuneCoreTest {
     }
 
     @Test
-    void fuelCutRecoveryWaitsForLambda() {
+    void afterAFuelCutLearningWaitsOneLambdaDelayNotForLambda() {
         AutotuneSettings st = new AutotuneSettings();
         Roles roles = Roles.auto("rpm", "map", "lambda", null, java.util.Arrays.asList("dfcoActive", "TPSValue", "coolant"));
+        // the filter alone: the cut and its hold-off, then free even with lambda far from target
         ExclusionFilter f = new ExclusionFilter();
         double t = 10;
         assertNull(check(f, roles, st, t, 0, 1.0));
         assertEquals(ExclusionFilter.Reason.FUEL_CUT, check(f, roles, st, t += 0.1, 1, 1.9));
-        assertEquals(ExclusionFilter.Reason.FUEL_CUT_RECOVERY, check(f, roles, st, t += 0.1, 0, 1.4));
-        assertEquals(ExclusionFilter.Reason.FUEL_CUT_RECOVERY, check(f, roles, st, t += 2, 0, 1.08));
-        // back within 5 %: allowed once the hold-off has passed
-        check(f, roles, st, t += 0.1, 0, 1.03);
-        assertNull(check(f, roles, st, t += 1, 0, 1.02));
+        assertEquals(ExclusionFilter.Reason.FUEL_CUT, check(f, roles, st, t += 0.1, 0, 1.4), "hold-off");
+        assertNull(check(f, roles, st, t += 1, 0, 1.3), "no wait for lambda: a far-off table cannot block learning");
+
+        // the session adds the lambda delay: dead time + 3 lags at this point, then learning again
+        VeLearner learner = new VeLearner(RPM, LOAD, Grids.filled(LOAD.length, RPM.length, 60), 0, 200, st);
+        AutotuneSession session = new AutotuneSession(roles, st, learner, s -> 1.0);
+        session.setRunning(true);
+        double wait = session.delay().deadTime(2500, 50) + 3 * session.delay().lag();
+        double t0 = 100;
+        session.process(sample(roles, t0, 1, 1.9));
+        assertEquals(ExclusionFilter.Reason.FUEL_CUT, session.lastReason());
+        double cutEnd = t0 + 0.02;
+        session.process(sample(roles, cutEnd, 0, 1.6));
+        session.process(sample(roles, t0 + st.holdOff(ExclusionFilter.Reason.FUEL_CUT) + 0.05, 0, 1.3));
+        boolean waiting = st.holdOff(ExclusionFilter.Reason.FUEL_CUT) + 0.05 < wait;
+        if (waiting) {
+            assertEquals(ExclusionFilter.Reason.FUEL_CUT, session.lastReason(), "air still reaching the sensor");
+        }
+        session.process(sample(roles, t0 + Math.max(wait, st.holdOff(ExclusionFilter.Reason.FUEL_CUT)) + 0.1, 0, 1.25));
+        assertNull(session.lastReason(), "learning again although lambda is 25 % off target");
+    }
+
+    private static Sample sample(Roles roles, double t, double dfco, double lambda) {
+        Map<String, Double> m = new HashMap<>();
+        m.put("rpm", 2500.0);
+        m.put("map", 50.0);
+        m.put("lambda", lambda);
+        m.put("dfcoActive", dfco);
+        m.put("TPSValue", 20.0);
+        m.put("coolant", 85.0);
+        Sample s = new Sample(t, m, roles);
+        s.setTarget(1.0);
+        return s;
     }
 
     @Test
     void switchedOffConditionNeverStopsLearningAndIsSaved() {
         AutotuneSettings st = new AutotuneSettings();
         st.disabledConditions.add(ExclusionFilter.Reason.FUEL_CUT);
-        st.disabledConditions.add(ExclusionFilter.Reason.FUEL_CUT_RECOVERY);
         Roles roles = Roles.auto("rpm", "map", "lambda", null, java.util.Arrays.asList("dfcoActive", "TPSValue", "coolant"));
         ExclusionFilter f = new ExclusionFilter();
         assertNull(check(f, roles, st, 10, 1, 1.0), "fuel cut switched off");
         assertFalse(f.activeConditions().contains(ExclusionFilter.Reason.FUEL_CUT), "and not shown as active");
-        assertNull(check(f, roles, st, 10.1, 0, 1.4), "nor its recovery");
+        assertNull(check(f, roles, st, 10.1, 0, 1.4), "nor its hold-off");
         // still switched on: the lambda range check
         assertEquals(ExclusionFilter.Reason.LAMBDA_RANGE, check(f, roles, st, 10.2, 0, 2.5));
 

@@ -17,7 +17,6 @@ public final class ExclusionFilter {
         WIDEBAND("Wideband not ready", 1, AutotunePalette.muted()),
         TRIGGER_ERROR("Trigger error", 1, new Color(0xb71c1c)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         FUEL_CUT("Fuel cut", 0.3, new Color(0x5c6bc0)), // [tag:fixed_color] status/data colour with the same meaning in every theme
-        FUEL_CUT_RECOVERY("Fuel-cut recovery", 0.3, new Color(0x9fa8da)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         LAUNCH("Launch", 1, new Color(0xff7043)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         ACCEL_ENRICH("Accel enrichment", 0.5, new Color(0xffb74d)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         WALL_WETTING("Wall wetting", 0.5, new Color(0xffcc80)), // [tag:fixed_color] status/data colour with the same meaning in every theme
@@ -58,8 +57,6 @@ public final class ExclusionFilter {
     private double prevTriggerErrors = Double.NaN;
     private double prevGear = Double.NaN;
     private double ratioAverage = Double.NaN;
-    private boolean inFuelCut;
-    private boolean recovering;
     private double runningSince = Double.NaN;
     private boolean sawCranking;
     private final double[] customBlockedUntil = new double[64];
@@ -69,7 +66,6 @@ public final class ExclusionFilter {
         heldReason = null;
         activeNow.clear();
         prevTime = prevTps = prevMap = prevRpm = prevTriggerErrors = prevGear = ratioAverage = Double.NaN;
-        inFuelCut = recovering = false;
         runningSince = Double.NaN;
         sawCranking = false;
         java.util.Arrays.fill(customBlockedUntil, Double.NEGATIVE_INFINITY);
@@ -121,26 +117,12 @@ public final class ExclusionFilter {
         }
         prevTriggerErrors = errors;
 
-        // fuel cut and the wait for lambda to come back near target
+        // fuel cut; the session adds the wait for the air in the exhaust to pass the sensor
         double dfco = s.get(Roles.Role.DFCO);
         double pw = s.get(Roles.Role.INJECTOR_PW);
         boolean cut = (Double.isFinite(dfco) && dfco > 0.5) || (Double.isFinite(pw) && pw <= 0 && Double.isFinite(rpm) && rpm >= st.crankingRpm);
         if (cut) {
             activeNow.add(Reason.FUEL_CUT);
-            inFuelCut = true;
-            recovering = false;
-        } else if (inFuelCut) {
-            inFuelCut = false;
-            recovering = true;
-        }
-        if (recovering) {
-            boolean back = Double.isFinite(lambda) && Double.isFinite(target) && target > 0
-                && Math.abs(lambda / target - 1) * 100 <= st.fuelCutRecoveryPercent;
-            if (back) {
-                recovering = false;
-            } else {
-                activeNow.add(Reason.FUEL_CUT_RECOVERY);
-            }
         }
 
         if (s.get(Roles.Role.LAUNCH) > 0.5) {
