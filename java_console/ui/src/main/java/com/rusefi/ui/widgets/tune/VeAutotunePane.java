@@ -87,6 +87,7 @@ public final class VeAutotunePane extends JPanel {
     /** The tune shows mixture as AFR (its useLambdaOnInterface is off) rather than lambda. */
     private boolean tuneShowsAfr;
     private long lastUnitCheckMs;
+    private boolean unitShown;
     private final SidePanel side = new SidePanel();
     private final JTextArea log = new JTextArea();
     private final SettingsTabsAccess settingsTabs;
@@ -1249,10 +1250,12 @@ public final class VeAutotunePane extends JPanel {
             return;
         }
         lastUnitCheckMs = t;
-        if (ini.findIniField("useLambdaOnInterface").isPresent()) {
-            tuneShowsAfr = number("useLambdaOnInterface", image, 1) < 0.5;
-        } else {
-            tuneShowsAfr = false;
+        boolean afr = ini.findIniField("useLambdaOnInterface").isPresent()
+            && number("useLambdaOnInterface", image, 1) < 0.5;
+        if (afr != tuneShowsAfr || !unitShown) {
+            tuneShowsAfr = afr;
+            unitShown = true;
+            settingsTabs.setAfrDisplay(afr);
         }
     }
 

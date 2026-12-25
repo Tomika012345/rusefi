@@ -26,7 +26,7 @@ Nothing is burned to flash unless you press **Burn to flash…**.
   side panel with coverage, Autofill…, cell counts, risks and hints. The target table is its own Tuning page.
 * **Mapping…**: which output channel plays which role. Saved per firmware signature.
 * **Filters…**: a tick box per condition (unticked: it never stops learning, shown as "off" on the page) with
-  its hold-off; after a fuel cut learning also waits one lambda delay at that point (dead time + 3 × lag) for the
+  its hold-off; the valid mixture range is one row, in λ or AFR as the tune shows mixture; after a fuel cut learning also waits one lambda delay at that point (dead time + 3 × lag) for the
   air in the exhaust to pass the sensor, by time, not by lambda, so a far-off table cannot block it; the thresholds, custom filters such as `clt > 60` (require or block, with a
   hold time) and the INI's own VeAnalyze filters.
 * **Tuning settings…**: crediting, correction, averaging, strength, authority (step, total, direction, idle and

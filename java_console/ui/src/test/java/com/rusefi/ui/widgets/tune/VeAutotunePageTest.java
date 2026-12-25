@@ -274,6 +274,58 @@ class VeAutotunePageTest {
     }
 
     @Test
+    void mixtureLimitsShareOneRowInTheTunesUnit() throws Throwable {
+        SwingUtilities.invokeAndWait(() -> {
+            com.rusefi.ui.widgets.tune.autotune.SettingsTabsAccess tabs = new com.rusefi.ui.widgets.tune.autotune.SettingsTabsAccess(
+                s -> { }, r -> { });
+            com.rusefi.ui.widgets.tune.autotune.AutotuneSettings st = new com.rusefi.ui.widgets.tune.autotune.AutotuneSettings();
+            tabs.load(st, new com.rusefi.ui.widgets.tune.autotune.Roles(), java.util.Collections.emptySet());
+            java.util.List<String> texts = new java.util.ArrayList<>();
+            collectTexts(tabs.filters(), texts);
+            assertTrue(texts.contains("Valid mixture (λ)"), texts.toString());
+            assertFalse(texts.stream().anyMatch(t -> t.startsWith("Wideband valid from")));
+            JSpinner[] range = mixtureSpinners(tabs.filters());
+            assertEquals(0.6, ((Number) range[0].getValue()).doubleValue(), 1e-9);
+            assertEquals(1.6, ((Number) range[1].getValue()).doubleValue(), 1e-9);
+
+            tabs.setAfrDisplay(true);
+            texts.clear();
+            collectTexts(tabs.filters(), texts);
+            assertTrue(texts.contains("Valid mixture (AFR)"), texts.toString());
+            range = mixtureSpinners(tabs.filters());
+            assertEquals(0.6 * 14.7, ((Number) range[0].getValue()).doubleValue(), 1e-6);
+            range[1].setValue(22.05);
+            com.rusefi.ui.widgets.tune.autotune.AutotuneSettings out = st.copy();
+            tabs.writeFiltersForTests(out);
+            assertEquals(1.5, out.lambdaMax, 1e-9, "kept in lambda");
+            assertEquals(0.6, out.lambdaMin, 1e-9);
+        });
+    }
+
+    /** The two spinners on the "Valid mixture" row: the first pair after its "from" label. */
+    private static JSpinner[] mixtureSpinners(Container root) {
+        java.util.List<JSpinner> found = new java.util.ArrayList<>();
+        collectRangeSpinners(root, found);
+        return found.toArray(new JSpinner[0]);
+    }
+
+    private static void collectRangeSpinners(Container c, java.util.List<JSpinner> out) {
+        boolean range = false;
+        for (Component k : c.getComponents()) {
+            if (k instanceof JLabel && "from".equals(((JLabel) k).getText())) {
+                range = true;
+            }
+        }
+        for (Component k : c.getComponents()) {
+            if (range && k instanceof JSpinner) {
+                out.add((JSpinner) k);
+            } else if (k instanceof Container) {
+                collectRangeSpinners((Container) k, out);
+            }
+        }
+    }
+
+    @Test
     void simulatorRunsOnTheTableEditor() throws Throwable {
         SwingUtilities.invokeAndWait(() -> {
             UIContext context = new UIContext();

@@ -42,6 +42,15 @@ public final class SettingsTabsAccess {
         tuning.load(settings);
     }
 
+    public void writeFiltersForTests(AutotuneSettings s) {
+        filters.writeForTests(s);
+    }
+
+    /** Mixture limits in AFR (true) or lambda (false), as the tune shows mixture. */
+    public void setAfrDisplay(boolean afr) {
+        filters.setAfrDisplay(afr);
+    }
+
     public void live(Map<String, Double> frame) {
         mapping.live(frame);
     }

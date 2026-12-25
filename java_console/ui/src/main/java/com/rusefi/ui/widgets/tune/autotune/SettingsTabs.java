@@ -214,8 +214,8 @@ final class SettingsTabs {
             }
             form.section("Thresholds")
                 .number("Cranking below RPM", "crankingRpm", 0, 2000, 10, null)
-                .number("Wideband valid from λ", "lambdaMin", 0.3, 1, 0.01, null)
-                .number("Lambda out of range above", "lambdaMax", 1, 3, 0.01, null)
+                .mixtureRange("Valid mixture", "lambdaMin", "lambdaMax",
+                    "Below: wideband not ready; above: mixture out of range")
                 .number("Transient: TPS faster than %/s", "tpsRateMax", 1, 1000, 1, null)
                 .number("Transient: MAP faster than kPa/s", "mapRateMax", 1, 2000, 1, null)
                 .number("Transient: RPM faster than rpm/s", "rpmRateMax", 10, 20000, 10, null)
@@ -301,6 +301,14 @@ final class SettingsTabs {
 
         JPanel iniPanel() {
             return iniPanel;
+        }
+
+        void setAfrDisplay(boolean afr) {
+            form.setAfrDisplay(afr);
+        }
+
+        void writeForTests(AutotuneSettings s) {
+            form.write(s);
         }
 
         void load(AutotuneSettings s, Roles roles, Set<String> channels) {

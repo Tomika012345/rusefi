@@ -23,7 +23,7 @@ public final class ExclusionFilter {
         TRANSIENT("Transient", 0.5, new Color(0xfff176)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         OVERRUN("Overrun", 0.5, new Color(0x4fc3f7)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         SHIFT("Shift", 1.0, new Color(0xba68c8)), // [tag:fixed_color] status/data colour with the same meaning in every theme
-        LAMBDA_RANGE("Lambda out of range", 0.5, new Color(0xe57373)), // [tag:fixed_color] status/data colour with the same meaning in every theme
+        LAMBDA_RANGE("Mixture out of range", 0.5, new Color(0xe57373)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         WARMUP("Warm-up", 0, new Color(0x81c784)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         CUSTOM("Custom filter", 0, new Color(0xa1887f)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         INI_FILTER("INI filter", 0, new Color(0xbcaaa4)), // [tag:fixed_color] status/data colour with the same meaning in every theme
