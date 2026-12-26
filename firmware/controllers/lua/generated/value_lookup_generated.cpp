@@ -664,6 +664,9 @@ float getConfigValueByHash(const int hash) {
 // verboseCan2
 		case -1056203297:
 			return engineConfiguration->verboseCan2;
+// disableEwgWhenEngineStopped
+		case 1006994307:
+			return engineConfiguration->disableEwgWhenEngineStopped;
 // mainRelayDisableTime
 		case 2053998026:
 			return engineConfiguration->mainRelayDisableTime;
@@ -1963,6 +1966,9 @@ float getConfigValueByHash(const int hash) {
 // canSnifferIncludeBus
 		case -1408814862:
 			return engineConfiguration->canSnifferIncludeBus;
+// useCustomSdLoggingProfile
+		case -451785476:
+			return engineConfiguration->useCustomSdLoggingProfile;
 // gearDetectionUseOutputShaftSpeed
 		case 209205704:
 			return engineConfiguration->gearDetectionUseOutputShaftSpeed;
@@ -2473,6 +2479,9 @@ float getConfigValueByHash(const int hash) {
 // wizardVeTable
 		case 346417305:
 			return config->wizardVeTable;
+// sdLoggingSchemaId
+		case -1779087295:
+			return config->sdLoggingSchemaId;
 	}
 	return static_cast<float>(EFI_ERROR_CODE);
 }
@@ -3581,6 +3590,11 @@ bool setConfigValueByName(const char *name, float value) {
 		case -1056203297:
 	{
 		engineConfiguration->verboseCan2 = (int)value;
+		return 1;
+	}
+		case 1006994307:
+	{
+		engineConfiguration->disableEwgWhenEngineStopped = (int)value;
 		return 1;
 	}
 		case 2053998026:
@@ -5748,6 +5762,11 @@ bool setConfigValueByName(const char *name, float value) {
 		engineConfiguration->canSnifferIncludeBus = (int)value;
 		return 1;
 	}
+		case -451785476:
+	{
+		engineConfiguration->useCustomSdLoggingProfile = (int)value;
+		return 1;
+	}
 		case 209205704:
 	{
 		engineConfiguration->gearDetectionUseOutputShaftSpeed = (int)value;
@@ -6596,6 +6615,11 @@ bool setConfigValueByName(const char *name, float value) {
 		case 346417305:
 	{
 		config->wizardVeTable = (int)value;
+		return 1;
+	}
+		case -1779087295:
+	{
+		config->sdLoggingSchemaId = (int)value;
 		return 1;
 	}
 	}

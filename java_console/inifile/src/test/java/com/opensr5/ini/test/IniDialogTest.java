@@ -17,6 +17,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class IniDialogTest {
     @Test
+    public void conditionalHelpWithoutConstant() {
+        String text = "dialog = boostDialog\n"
+            + "field = \"!0% requests fully closed\", , { 1 }, { usesBoostOpening }\n"
+            + "field = \"Fallback opening\", boostControlSafeDutyCycle, { isBoostControlEnabled }, { usesBoostOpening }\n";
+        IniFileModel model = readLines(IniFileReaderUtil.read(new ByteArrayInputStream(text.getBytes())));
+        DialogModel dialog = model.getDialogs().get("boostDialog");
+        DialogModel.Field help = dialog.getFields().get(0);
+        assertEquals("!0% requests fully closed", help.getKey());
+        assertEquals("{ 1 }", help.getEnableExpression());
+        assertEquals("{ usesBoostOpening }", help.getVisibleExpression());
+        assertEquals("boostControlSafeDutyCycle", dialog.getFields().get(1).getKey());
+    }
+
+    @Test
     public void runtimeValueOnlyDialogIsRetained() {
         String text = "dialog = gearSensorReadout\n"
             + "runtimeValue = \"Gear sensor voltage\", rawAuxAnalog1\n"
@@ -366,7 +380,7 @@ public class IniDialogTest {
 
     @Test
     public void testFieldWithNumericTokensAndExpressions() {
-        // Test that numeric tokens like "1" are not treated as expressions
+        // Test that a numeric token like "1" keeps its position and is not itself an expression
         String string = "[Constants]\n" +
             "page = 1\n" +
             "myField = scalar, F32, 0, \"unit\", 1, 0, 0, 100, 1\n" +
@@ -385,11 +399,11 @@ public class IniDialogTest {
         assertNotNull(dialog);
         assertEquals(1, dialog.getFields().size());
 
-        // Numeric "1" should be skipped; only {otherField > 0} is an expression
+        // Numeric "1" holds the enable position: always enabled, {otherField > 0} is the visible condition
         DialogModel.Field field = dialog.getFields().get(0);
         assertEquals("myField", field.getKey());
-        assertEquals("{otherField > 0}", field.getEnableExpression());
-        assertNull(field.getVisibleExpression());
+        assertNull(field.getEnableExpression());
+        assertEquals("{otherField > 0}", field.getVisibleExpression());
     }
 
     // -------------------------------------------------------------------------

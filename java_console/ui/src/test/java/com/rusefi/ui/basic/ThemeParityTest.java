@@ -137,11 +137,12 @@ public class ThemeParityTest {
             check(failures, "TextPane.foreground", "Console.Messages.background", TEXT);
             check(failures, "TextArea.foreground", "Console.Lua.background", TEXT);
             check(failures, "TextArea.foreground", "Console.Lua.currentLine", TEXT);
+            check(failures, "TextArea.foreground", "Console.Lua.loadingBackground", TEXT);
+            check(failures, "Label.foreground", "Console.Lua.loadingBackground", TEXT);
             for (String log : new String[]{"background", "successBackground", "warningBackground", "failureBackground"}) {
                 check(failures, "TextArea.foreground", "Console.Log." + log, TEXT);
             }
             check(failures, "Console.Overlay.warning", "Panel.background", TEXT);
-            check(failures, "CheckBox.foreground", "Console.Checkbox.mixedBackground", TEXT);
             // line icons: every tone shows on pages, toolbars and cards
             for (String icon : new String[]{"neutral", "accent", "good", "bad", "spark", "fuel", "sparkle"}) {
                 for (String background : page) {

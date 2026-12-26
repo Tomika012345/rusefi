@@ -58,6 +58,30 @@ public class IniFileReaderTest {
         assertEquals(0.0, field.getValues()[1][0], EPS);
     }
 
+    /** Axis labels of the "Solenoids Active By Gear" table, as declared by the real template. */
+    @Test
+    public void solenoidAxisDefaultsDoNotMatchSolenoidCount() throws IOException {
+        Path template = FIRMWARE_TUNERSTUDIO.resolve("tunerstudio.template.ini");
+        Path config = FIRMWARE_TUNERSTUDIO.resolveSibling("integration").resolve("rusefi_config.txt");
+        String count = findLine(config, "#define TCU_SOLENOID_COUNT ").split("\\s+")[2];
+        String ini = "[PcVariables]\n"
+            + findLine(template, "solenoidCountArray = array").replace("@@TCU_SOLENOID_COUNT@@", count) + "\n"
+            + "[ConstantsExtensions]\n"
+            + findLine(template, "defaultValue = solenoidCountArray") + "\n";
+        PcVariableArrayIniField field =
+            (PcVariableArrayIniField) readLines(fromString(ini)).findIniField("solenoidCountArray").get();
+
+        assertEquals(Integer.parseInt(count), field.getRows() * field.getCols());
+        // TODO: current bad behavior. The template lists 8 defaults whatever the count is, so they are dropped
+        // and the solenoids are not numbered. Should be 1, 2, 3...
+        assertFalse(field.hasDefaultValues());
+    }
+
+    private static String findLine(Path file, String prefix) throws IOException {
+        return Files.readAllLines(file).stream().map(String::trim).filter(line -> line.startsWith(prefix))
+            .findFirst().orElseThrow(() -> new AssertionError(prefix + " not found in " + file));
+    }
+
     @Test
     public void testTotalPagesSize() {
         String string = "   nPages              = 3\n" +
@@ -595,6 +619,33 @@ public class IniFileReaderTest {
 
         // topicHelp map should be empty
         assertEquals(0, model.getTopicHelp().size());
+    }
+
+    /**
+     * #10860: a dialog declared without a title is a layout container (column, gauge group);
+     * its key is an internal id that must not become its visible title.
+     */
+    @Test
+    public void testUntitledSubDialogTitle() {
+        String string = "[Constants]\n" +
+                "page = 1\n" +
+                "primingSquirtDurationMs = scalar, F32, 96, \"*C\", 1, 0, -40, 200, 1\n" +
+                "[SettingContextHelp]\n" +
+                "; SettingContextHelpEnd\n" +
+                "dialog = ewgDialogLeft\n" +
+                "    field = \"Priming\", primingSquirtDurationMs\n" +
+                "dialog = ewgDialog, \"Electronic Wastegate actuator\", border\n" +
+                "    panel = ewgDialogLeft, West\n";
+
+        RawIniFile lines = IniFileReaderUtil.read(new ByteArrayInputStream(string.getBytes()));
+        IniFileModel model = readLines(lines);
+
+        DialogModel untitled = model.getDialogs().get("ewgDialogLeft");
+        assertNotNull(untitled);
+        assertEquals("ewgDialogLeft", untitled.getKey());
+        assertEquals("", untitled.getUiName());
+
+        assertEquals("Electronic Wastegate actuator", model.getDialogs().get("ewgDialog").getUiName());
     }
 
     @Test

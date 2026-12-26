@@ -165,6 +165,14 @@ public class TuningTableView {
     private double maxValue = -Double.MAX_VALUE;
     private ConfigurationImage imageTarget;
     private ArrayIniField zBinsField;
+    /** [tag:table_cell_range] Each value cell is clamped to this range before it is stored. */
+    private double cellMin = Double.NEGATIVE_INFINITY;
+    private double cellMax = Double.POSITIVE_INFINITY;
+    // [tag:table_cell_range] the same limits for typed X and Y axis breakpoints
+    private double xAxisMin = Double.NEGATIVE_INFINITY;
+    private double xAxisMax = Double.POSITIVE_INFINITY;
+    private double yAxisMin = Double.NEGATIVE_INFINITY;
+    private double yAxisMax = Double.POSITIVE_INFINITY;
     private ConfigurationImage axisImageTarget;
     private ConfigurationImage yAxisImageTarget;
     private ArrayIniField xBinsField;
@@ -369,8 +377,9 @@ public class TuningTableView {
         editControls.add(smoothButton);
         editControls.add(rebinButton);
 
-        // Wraps onto further lines in a narrow window rather than squeezing or cutting off controls.
-        JPanel topPanel = new JPanel(new WrapLayout(FlowLayout.LEFT, JoinedButtons.ROW_GAP, 4)) {
+        // Wraps onto further lines in a narrow window rather than squeezing or cutting off controls,
+        // and lets a panel divider narrow the table until it does.
+        JPanel topPanel = new JPanel(new WrapLayout(FlowLayout.LEFT, JoinedButtons.ROW_GAP, 4).shrinksToWidestComponent()) {
             @Override
             public Dimension getMaximumSize() {
                 // [tag:page_fills_window] a tall window's spare height goes to the grid, not between the buttons
@@ -1796,6 +1805,8 @@ public class TuningTableView {
         if (!Double.isFinite(number)) {
             return;
         }
+        // [tag:table_cell_range] stop at the axis's INI min/max instead of wrapping in integer storage
+        number = Math.max(xAxis ? xAxisMin : yAxisMin, Math.min(xAxis ? xAxisMax : yAxisMax, number));
         int storedIndex = (xAxis ? invertX : invertY) ? bins.length - 1 - index : index;
         int row = field.getRows() == 1 ? 0 : storedIndex;
         int column = field.getRows() == 1 ? storedIndex : 0;
@@ -2194,12 +2205,85 @@ public class TuningTableView {
         if (imageTarget == null || zBinsField == null) {
             return false;
         }
+        clampToCellRange(model.data);
         ConfigurationImageGetterSetter.setArrayValues(zBinsField, imageTarget, toStoredData(model.data));
         Double[][] encodedValues = orientData(ConfigurationImageGetterSetter.getArrayValues(zBinsField, imageTarget));
         for (int row = 0; row < model.data.length; row++) {
             System.arraycopy(encodedValues[row], 0, model.data[row], 0, model.data[row].length);
         }
         return true;
+    }
+
+    /**
+     * [tag:table_cell_range] Every edit (Δ, typing, paste, interpolate, smooth) is stored through
+     * {@link #writeBackZBins}: a value outside the range would otherwise wrap around in its integer
+     * storage, so −1 in an unsigned table would read back as 255.
+     */
+    private void clampToCellRange(Double[][] data) {
+        for (Double[] row : data) {
+            for (int column = 0; column < row.length; column++) {
+                Double value = row[column];
+                if (value != null && Double.isFinite(value)) {
+                    row[column] = Math.max(cellMin, Math.min(cellMax, value));
+                }
+            }
+        }
+    }
+
+    /** The lower or upper bound a breakpoint of this axis may take: its INI limit within its storage. */
+    private static double axisLimit(ArrayIniField field, IniFileModel ini, ConfigurationImage image, boolean upper) {
+        if (field == null) {
+            return upper ? Double.POSITIVE_INFINITY : Double.NEGATIVE_INFINITY;
+        }
+        if (upper) {
+            return Math.min(resolveLimit(field.getMax(), ini, image, Double.POSITIVE_INFINITY), storageLimit(field, true));
+        }
+        return Math.max(resolveLimit(field.getMin(), ini, image, Double.NEGATIVE_INFINITY), storageLimit(field, false));
+    }
+
+    /** An INI limit, numeric or an expression; {@code fallback} when it cannot be evaluated. */
+    private static double resolveLimit(String raw, IniFileModel ini, ConfigurationImage image, double fallback) {
+        if (raw == null) {
+            return fallback;
+        }
+        Double value = ExpressionEvaluator.evaluateNumericExpression(raw, ini, image);
+        if (value == null) {
+            value = ExpressionEvaluator.tryEvaluate(raw);
+        }
+        return value != null && Double.isFinite(value) ? value : fallback;
+    }
+
+    /** The lowest or highest value the field's integer storage holds, after its multiplier; floats have none. */
+    static double storageLimit(ArrayIniField field, boolean upper) {
+        double low;
+        double high;
+        switch (field.getType()) {
+            case INT8:
+                low = Byte.MIN_VALUE;
+                high = Byte.MAX_VALUE;
+                break;
+            case UINT8:
+                low = 0;
+                high = 0xFF;
+                break;
+            case INT16:
+                low = Short.MIN_VALUE;
+                high = Short.MAX_VALUE;
+                break;
+            case UINT16:
+                low = 0;
+                high = 0xFFFF;
+                break;
+            case INT:
+                low = Integer.MIN_VALUE;
+                high = Integer.MAX_VALUE;
+                break;
+            default:
+                return upper ? Double.POSITIVE_INFINITY : Double.NEGATIVE_INFINITY;
+        }
+        double a = low * field.getMultiplier();
+        double b = high * field.getMultiplier();
+        return upper ? Math.max(a, b) : Math.min(a, b);
     }
 
     /**
@@ -2558,6 +2642,10 @@ public class TuningTableView {
 
         this.imageTarget = zImage;
         this.zBinsField = ltft;
+        this.cellMin = Math.max(resolveLimit(ltft.getMin(), iniFile, zImage, Double.NEGATIVE_INFINITY),
+            storageLimit(ltft, false));
+        this.cellMax = Math.min(resolveLimit(ltft.getMax(), iniFile, zImage, Double.POSITIVE_INFINITY),
+            storageLimit(ltft, true));
         // Axis targets follow displayed axes after flip_xy, not the source X/Y names.
         this.axisImageTarget = flipAxes ? yAxisImage : xAxisImage;
         this.yAxisImageTarget = flipAxes ? xAxisImage : yAxisImage;
@@ -2565,6 +2653,10 @@ public class TuningTableView {
             flipAxes ? iniTable.getYBinsConstant() : iniTable.getXBinsConstant());
         this.yBinsField = editableAxisField(iniFile,
             flipAxes ? iniTable.getXBinsConstant() : iniTable.getYBinsConstant());
+        this.xAxisMin = axisLimit(xBinsField, iniFile, axisImageTarget, false);
+        this.xAxisMax = axisLimit(xBinsField, iniFile, axisImageTarget, true);
+        this.yAxisMin = axisLimit(yBinsField, iniFile, yAxisImageTarget, false);
+        this.yAxisMax = axisLimit(yBinsField, iniFile, yAxisImageTarget, true);
 
         Function<String, String> labels = axisLabelResolver(iniFile, iniTable, zImage, xAxisImage, yAxisImage);
         String storedXLabel = labels.apply(iniTable.getXLabel());

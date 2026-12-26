@@ -23,7 +23,9 @@ import com.rusefi.io.serial.AbstractIoStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -201,6 +203,108 @@ class BinaryProtocolConnectionStatusTest {
         assertNull(protocol.getControllerConfiguration());
         assertEquals(Arrays.asList(ConnectionStatusValue.LOADING, ConnectionStatusValue.NOT_CONNECTED), transitions);
         assertEquals(ConnectionStatusValue.NOT_CONNECTED, status.getValue());
+    }
+
+    @Test
+    void busyDuringPcanImageReadRetriesOnlyTheRejectedChunk() {
+        PCanIoStream pcan = mock(PCanIoStream.class);
+        BinaryProtocol reader = spy(new BinaryProtocol(link, pcan, null, clock::get));
+        reader.setIniFileForUnitTest(protocol.getIniFile());
+        byte[] image = {1, 2, 3, 4};
+        doReturn(new byte[]{0, 1, 2}, new byte[]{(byte) Integration.TS_RESPONSE_OVERRUN}, new byte[]{0, 3, 4})
+            .when(reader).executeCommand(eq(Integration.TS_READ_COMMAND), any(byte[].class), anyString());
+        doReturn(crcResponse(IoHelper.getCrc32(image)))
+            .when(reader).executeCommand(eq(Integration.TS_CRC_CHECK_COMMAND), any(byte[].class), anyString());
+
+        ConfigurationImageWithMeta result = reader.readFullImageFromController(
+            new ConfigurationImageMetaVersion0_0(image.length, "test"));
+
+        assertArrayEquals(image, result.getConfigurationImage().getContent());
+        byte[] firstChunk = reader.smartPacketPrefix(0, 2);
+        byte[] secondChunk = reader.smartPacketPrefix(2, 2);
+        verify(reader).executeCommand(eq(Integration.TS_READ_COMMAND), eq(firstChunk), anyString());
+        verify(reader, times(2)).executeCommand(eq(Integration.TS_READ_COMMAND), eq(secondChunk), anyString());
+        verify(pcan, never()).close();
+    }
+
+    @Test
+    void canImageReadWithAReportedSequenceGap() {
+        PCanIoStream can = mock(PCanIoStream.class);
+        IncomingDataBuffer buffer = new IncomingDataBuffer("test", stream.getStreamStats());
+        when(can.getDataBuffer()).thenReturn(buffer);
+        BinaryProtocol reader = spy(new BinaryProtocol(link, can, null, clock::get));
+        reader.setIniFileForUnitTest(protocol.getIniFile());
+        byte[] image = {1, 2, 3, 4};
+        doReturn(new byte[]{0, 1, 2}).doAnswer(call -> {
+            buffer.failPendingResponse();
+            return null;
+        }).doReturn(new byte[]{0, 3, 4})
+            .when(reader).executeCommand(eq(Integration.TS_READ_COMMAND), any(byte[].class), anyString());
+        doReturn(crcResponse(IoHelper.getCrc32(image)))
+            .when(reader).executeCommand(eq(Integration.TS_CRC_CHECK_COMMAND), any(byte[].class), anyString());
+
+        ConfigurationImageWithMeta result = reader.readFullImageFromController(
+            new ConfigurationImageMetaVersion0_0(image.length, "test"));
+
+        // A known gap should allow a single retry of just the missing block.
+        assertArrayEquals(image, result.getConfigurationImage().getContent());
+        byte[] first = reader.smartPacketPrefix(0, 2);
+        byte[] second = reader.smartPacketPrefix(2, 2);
+        verify(reader).executeCommand(eq(Integration.TS_READ_COMMAND), eq(first), anyString());
+        verify(reader, times(2)).executeCommand(eq(Integration.TS_READ_COMMAND), eq(second), anyString());
+        verify(can, never()).close();
+    }
+
+    @Test
+    void repeatedCanImageGapClosesStreamAfterOneRetry() {
+        PCanIoStream can = mock(PCanIoStream.class);
+        IncomingDataBuffer buffer = new IncomingDataBuffer("test", stream.getStreamStats());
+        when(can.getDataBuffer()).thenReturn(buffer);
+        BinaryProtocol reader = spy(new BinaryProtocol(link, can, null, clock::get));
+        reader.setIniFileForUnitTest(protocol.getIniFile());
+        doAnswer(call -> {
+            buffer.failPendingResponse();
+            return null;
+        }).when(reader).executeCommand(eq(Integration.TS_READ_COMMAND), any(byte[].class), anyString());
+
+        assertTrue(reader.readFullImageFromController(new ConfigurationImageMetaVersion0_0(2, "test")).isEmpty());
+        verify(reader, times(2)).executeCommand(eq(Integration.TS_READ_COMMAND), any(byte[].class), anyString());
+        verify(can).close();
+    }
+
+    @Test
+    void flowControlTimeoutClosesCanStreamBeforeRequestingReconnect() throws IOException {
+        PCanIoStream can = mock(PCanIoStream.class);
+        when(can.getIoLock()).thenReturn(new Object());
+        when(can.getDataBuffer()).thenReturn(mock(IncomingDataBuffer.class));
+        doAnswer(invocation -> {
+            status.setValue(ConnectionStatusValue.NOT_CONNECTED);
+            throw new IOException("ISO-TP Flow Control timeout");
+        }).when(can).sendPacket(any(byte[].class));
+        LinkManager owner = spy(new LinkManager());
+        doNothing().when(owner).assertCommunicationThread();
+        BinaryProtocol session = new BinaryProtocol(owner, can, null, clock::get);
+        doReturn(session).when(owner).getBinaryProtocol();
+        status.setValue(ConnectionStatusValue.CONNECTED);
+
+        assertNull(session.executeCommand(Integration.TS_OUTPUT_COMMAND, new byte[4], "output channels"));
+        InOrder order = inOrder(can, owner);
+        order.verify(can).close();
+        order.verify(owner).onCanTransportFailure(session);
+    }
+
+    @Test
+    void busyDuringFinalCrcRetriesWithoutReadingTheImageAgain() {
+        byte[] image = {1, 2, 3, 4};
+        doReturn(new byte[]{0, 1, 2}, new byte[]{0, 3, 4})
+            .when(protocol).executeCommand(eq(Integration.TS_READ_COMMAND), any(byte[].class), anyString());
+        doReturn(new byte[]{(byte) Integration.TS_RESPONSE_OVERRUN}, crcResponse(IoHelper.getCrc32(image)))
+            .when(protocol).executeCommand(eq(Integration.TS_CRC_CHECK_COMMAND), any(byte[].class), anyString());
+
+        assertTrue(readImage());
+        assertArrayEquals(image, protocol.getControllerConfiguration().getContent());
+        verify(protocol, times(2)).executeCommand(eq(Integration.TS_CRC_CHECK_COMMAND), any(byte[].class), anyString());
+        verify(protocol, times(2)).executeCommand(eq(Integration.TS_READ_COMMAND), any(byte[].class), anyString());
     }
 
     @Test

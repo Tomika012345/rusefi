@@ -14,6 +14,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import javax.swing.*;
+import java.awt.event.ActionEvent;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -84,10 +87,16 @@ class LuaScriptPanelCharacterizationTest {
 
         org.mockito.ArgumentCaptor<byte[]> transmitted =
             org.mockito.ArgumentCaptor.forClass(byte[].class);
-        verify(testProtocol.protocol).writeInBlocks(transmitted.capture(), eq(0),
-            eq(testProtocol.field.getOffset()), eq(testProtocol.field.getSize()),
-            eq(testProtocol.field.getPageIndex()));
-        String sent = new String(transmitted.getValue(), StandardCharsets.US_ASCII);
+        org.mockito.ArgumentCaptor<Integer> source = org.mockito.ArgumentCaptor.forClass(Integer.class);
+        org.mockito.ArgumentCaptor<Integer> destination = org.mockito.ArgumentCaptor.forClass(Integer.class);
+        org.mockito.ArgumentCaptor<Integer> count = org.mockito.ArgumentCaptor.forClass(Integer.class);
+        verify(testProtocol.protocol).writeInBlocks(transmitted.capture(), source.capture(),
+            destination.capture(), count.capture(), eq(testProtocol.field.getPageIndex()));
+        byte[] updated = scriptBytes(ECU_SCRIPT, testProtocol.field.getSize());
+        System.arraycopy(transmitted.getValue(), source.getValue(), updated,
+            destination.getValue() - testProtocol.field.getOffset(), count.getValue());
+        org.junit.jupiter.api.Assertions.assertArrayEquals(scriptBytes(DISK_SCRIPT, testProtocol.field.getSize()), updated);
+        String sent = new String(updated, StandardCharsets.US_ASCII);
         assertTrue(sent.startsWith(DISK_SCRIPT), "Reload transmits the same script displayed in the editor");
         assertFalse(sent.startsWith(ECU_SCRIPT));
     }
@@ -187,6 +196,233 @@ class LuaScriptPanelCharacterizationTest {
     }
 
     @Test
+    void editorIsReadOnlyAndSaysSoUntilTheFirstScriptArrives() throws Exception {
+        TestProtocol testProtocol = new TestProtocol();
+        when(testProtocol.protocol.readFromPage(eq(testProtocol.field.getPageIndex()),
+            eq(testProtocol.field.getOffset()), eq(testProtocol.field.getSize())))
+            .thenReturn(scriptBytes(ECU_SCRIPT, testProtocol.field.getSize()),
+                scriptBytes(REFRESHED_SCRIPT, testProtocol.field.getSize()));
+
+        Harness harness = harness(testProtocol.protocol, new Node(), true);
+        AtomicReference<java.awt.Color> editable = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> {
+            RSyntaxTextArea editor = editor(harness.panel);
+            JLabel waiting = waitingLabel(harness.panel);
+            assertFalse(editor.isEditable(), "No typing into a script that has not arrived");
+            assertTrue(waiting.isVisible());
+            assertEquals(LuaTextEditor.WAITING_FOR_CONTENT, waiting.getText());
+            assertEquals(editor.getBackground(), waiting.getBackground());
+            assertFalse(button(harness.panel, LuaScriptPanel.WRITE).isEnabled(),
+                "An empty editor must not be written over the ECU's script");
+            assertFalse(button(harness.panel, LuaScriptPanel.MORE).isEnabled());
+            editable.set(editor.getBackground());
+            button(harness.panel, LuaScriptPanel.WRITE).doClick(0);
+        });
+        assertEquals(1, harness.communicationTasks.size(), "Only the read is queued");
+
+        harness.runPendingCommunicationTasks();
+        flushEdt();
+        SwingUtilities.invokeAndWait(() -> {
+            RSyntaxTextArea editor = editor(harness.panel);
+            assertEquals(ECU_SCRIPT, editor.getText());
+            assertTrue(editor.isEditable());
+            assertFalse(waitingLabel(harness.panel).isVisible());
+            assertFalse(editable.get().equals(editor.getBackground()), "Waiting has its own background");
+            assertTrue(button(harness.panel, LuaScriptPanel.WRITE).isEnabled());
+            assertTrue(button(harness.panel, LuaScriptPanel.MORE).isEnabled());
+
+            // a later refresh of the same connection does not lock the editor again
+            harness.panel.getTabSelectedListener().actionPerformed(null);
+            assertTrue(editor.isEditable());
+            assertFalse(waitingLabel(harness.panel).isVisible());
+        });
+    }
+
+    /**
+     * #10913: the editor's window-wide Ctrl+Z (reached from the command box, for example) must not change
+     * the editor while it is locked for a new connection's first read; the new script then arrives as usual.
+     */
+    @Test
+    void ctrlZWhileWaitingForANewConnectionsScriptLeavesTheLockedEditorAlone() throws Exception {
+        TestProtocol first = new TestProtocol();
+        when(first.protocol.readFromPage(eq(first.field.getPageIndex()),
+            eq(first.field.getOffset()), eq(first.field.getSize())))
+            .thenReturn(scriptBytes(ECU_SCRIPT, first.field.getSize()));
+        TestProtocol second = new TestProtocol();
+        when(second.protocol.readFromPage(eq(second.field.getPageIndex()),
+            eq(second.field.getOffset()), eq(second.field.getSize())))
+            .thenReturn(scriptBytes(REFRESHED_SCRIPT, second.field.getSize()));
+
+        Harness harness = harness(first.protocol, new Node(), true);
+        harness.runPendingCommunicationTasks();
+        flushEdt();
+
+        harness.statusListener.onConnectionStatus(false);
+        harness.context.getLinkManager().setBinaryProtocolForTests(second.protocol);
+        harness.statusListener.onConnectionStatus(true);
+        flushEdt();
+
+        KeyStroke ctrlZ = KeyStroke.getKeyStroke(KeyEvent.VK_Z, InputEvent.CTRL_DOWN_MASK);
+        AtomicReference<String> afterUndo = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> {
+            RSyntaxTextArea editor = editor(harness.panel);
+            assertFalse(editor.isEditable(), "precondition: locked while the new connection's script is read");
+            Object name = editor.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).get(ctrlZ);
+            editor.getActionMap().get(name).actionPerformed(
+                new ActionEvent(editor, ActionEvent.ACTION_PERFORMED, "undo"));
+            afterUndo.set(editor.getText());
+        });
+        harness.runPendingCommunicationTasks();
+        flushEdt();
+
+        SwingUtilities.invokeAndWait(() -> {
+            assertEquals(ECU_SCRIPT, afterUndo.get(), "A read-only editor must not be changed by Ctrl+Z");
+            assertEquals(REFRESHED_SCRIPT, editor(harness.panel).getText(),
+                "The new connection's script must reach the editor");
+            assertTrue(editor(harness.panel).isEditable(), "The lock ends once the script arrived");
+        });
+    }
+
+    @Test
+    void failedFirstReadOrDisconnectEndsTheWait() throws Exception {
+        TestProtocol testProtocol = new TestProtocol();
+        when(testProtocol.protocol.readFromPage(eq(testProtocol.field.getPageIndex()),
+            eq(testProtocol.field.getOffset()), eq(testProtocol.field.getSize())))
+            .thenReturn((byte[]) null);
+
+        Harness harness = harness(testProtocol.protocol, new Node(), true);
+        SwingUtilities.invokeAndWait(() -> assertFalse(editor(harness.panel).isEditable()));
+        harness.runPendingCommunicationTasks();
+        flushEdt();
+        SwingUtilities.invokeAndWait(() -> {
+            assertTrue(editor(harness.panel).isEditable(), "A failed read must not lock the editor");
+            assertFalse(waitingLabel(harness.panel).isVisible());
+
+            // still no content for this connection: the retry waits again, a disconnect ends it
+            harness.statusListener.onConnectionStatus(true);
+            assertFalse(editor(harness.panel).isEditable());
+            harness.statusListener.onConnectionStatus(false);
+            assertTrue(editor(harness.panel).isEditable());
+            assertTrue(button(harness.panel, LuaScriptPanel.WRITE).isEnabled());
+        });
+    }
+
+    private static JLabel waitingLabel(LuaScriptPanel panel) {
+        return findWaitingLabel(panel.getPanel());
+    }
+
+    private static JLabel findWaitingLabel(java.awt.Container parent) {
+        for (java.awt.Component child : parent.getComponents()) {
+            if (child instanceof JLabel && LuaTextEditor.WAITING_FOR_CONTENT.equals(((JLabel) child).getText())) {
+                return (JLabel) child;
+            }
+            if (child instanceof java.awt.Container) {
+                JLabel found = findWaitingLabel((java.awt.Container) child);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    @Test
+    void reselectingOpenLuaTabWithCleanEditorAfterExternalChange() throws Exception {
+        TestProtocol testProtocol = new TestProtocol();
+        when(testProtocol.protocol.readFromPage(eq(testProtocol.field.getPageIndex()),
+            eq(testProtocol.field.getOffset()), eq(testProtocol.field.getSize())))
+            .thenReturn(scriptBytes(ECU_SCRIPT, testProtocol.field.getSize()),
+                scriptBytes(REFRESHED_SCRIPT, testProtocol.field.getSize()));
+
+        Harness harness = harness(testProtocol.protocol, new Node(), true);
+        harness.runPendingCommunicationTasks();
+        flushEdt();
+
+        SwingUtilities.invokeAndWait(() -> harness.panel.getTabSelectedListener().actionPerformed(null));
+        harness.runPendingCommunicationTasks();
+        flushEdt();
+
+        AtomicReference<String> visibleText = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> visibleText.set(editor(harness.panel).getText()));
+        assertEquals(REFRESHED_SCRIPT, visibleText.get(),
+            "Reselecting an open Lua tab refreshes clean text from the ECU");
+        verify(testProtocol.protocol, org.mockito.Mockito.times(2)).readFromPage(
+            testProtocol.field.getPageIndex(), testProtocol.field.getOffset(), testProtocol.field.getSize());
+    }
+
+    @Test
+    void reselectingOpenLuaTabWithDirtyEditor() throws Exception {
+        TestProtocol testProtocol = new TestProtocol();
+        when(testProtocol.protocol.readFromPage(eq(testProtocol.field.getPageIndex()),
+            eq(testProtocol.field.getOffset()), eq(testProtocol.field.getSize())))
+            .thenReturn(scriptBytes(ECU_SCRIPT, testProtocol.field.getSize()),
+                scriptBytes(REFRESHED_SCRIPT, testProtocol.field.getSize()));
+
+        Harness harness = harness(testProtocol.protocol, new Node(), true);
+        harness.runPendingCommunicationTasks();
+        flushEdt();
+
+        String unsavedEdit = "-- unsaved user edit\nreturn 'keep me'\n";
+        SwingUtilities.invokeAndWait(() -> {
+            editor(harness.panel).setText(unsavedEdit);
+            harness.panel.getTabSelectedListener().actionPerformed(null);
+        });
+        harness.runPendingCommunicationTasks();
+        flushEdt();
+
+        AtomicReference<String> visibleText = new AtomicReference<>();
+        SwingUtilities.invokeAndWait(() -> visibleText.set(editor(harness.panel).getText()));
+        assertEquals(unsavedEdit, visibleText.get(),
+            "Reselecting the Lua tab must preserve edits since the last accepted ECU read/write");
+        verify(testProtocol.protocol, org.mockito.Mockito.times(2)).readFromPage(
+            testProtocol.field.getPageIndex(), testProtocol.field.getOffset(), testProtocol.field.getSize());
+    }
+
+    @Test
+    void queuedReadAfterEditAndRevert() throws Exception {
+        TestProtocol protocol = new TestProtocol();
+        when(protocol.protocol.readFromPage(eq(protocol.field.getPageIndex()),
+                eq(protocol.field.getOffset()), eq(protocol.field.getSize())))
+                .thenReturn(scriptBytes(ECU_SCRIPT, protocol.field.getSize()),
+                        scriptBytes(REFRESHED_SCRIPT, protocol.field.getSize()));
+        Harness harness = harness(protocol.protocol, new Node(), true);
+        harness.runPendingCommunicationTasks();
+        flushEdt();
+        SwingUtilities.invokeAndWait(() -> {
+            harness.statusListener.onConnectionStatus(true);
+            editor(harness.panel).setText("return 'temporary edit'");
+            editor(harness.panel).setText(ECU_SCRIPT);
+        });
+        harness.runPendingCommunicationTasks();
+        flushEdt();
+        SwingUtilities.invokeAndWait(() -> assertEquals(ECU_SCRIPT, editor(harness.panel).getText(),
+                "A queued read must preserve text edited and reverted since the request"));
+    }
+
+    @Test
+    void responseFromReplacedConnection() throws Exception {
+        TestProtocol protocol = new TestProtocol();
+        when(protocol.protocol.readFromPage(eq(protocol.field.getPageIndex()),
+                eq(protocol.field.getOffset()), eq(protocol.field.getSize())))
+                .thenReturn(scriptBytes(ECU_SCRIPT, protocol.field.getSize()));
+        Harness harness = harness(protocol.protocol, new Node(), true);
+        harness.runPendingCommunicationTasks();
+        flushEdt();
+        TestProtocol replacement = new TestProtocol();
+        when(protocol.protocol.readFromPage(eq(protocol.field.getPageIndex()),
+                eq(protocol.field.getOffset()), eq(protocol.field.getSize())))
+                .thenAnswer(invocation -> {
+                    harness.context.getLinkManager().setBinaryProtocolForTests(replacement.protocol);
+                    return scriptBytes(REFRESHED_SCRIPT, protocol.field.getSize());
+                });
+        harness.statusListener.onConnectionStatus(true);
+        harness.runPendingCommunicationTasks();
+        flushEdt();
+        SwingUtilities.invokeAndWait(() -> assertEquals(ECU_SCRIPT, editor(harness.panel).getText(),
+                "A response from a replaced connection must not reach the editor"));
+    }
+
+    @Test
     void initialFailedReadDoesNotCauseLaterEditToBeReplaced() throws Exception {
         TestProtocol testProtocol = new TestProtocol();
         when(testProtocol.protocol.readFromPage(eq(testProtocol.field.getPageIndex()),
@@ -194,19 +430,32 @@ class LuaScriptPanelCharacterizationTest {
             .thenReturn(null, scriptBytes(ECU_SCRIPT, testProtocol.field.getSize()));
 
         Harness harness = harness(testProtocol.protocol, new Node(), true);
-        harness.runPendingCommunicationTasks();
-        flushEdt();
+        AtomicReference<String> readFailure = new AtomicReference<>();
+        MessagesCentral.MessageListener listener = (source, message) -> {
+            if (source == LuaScriptPanel.class && message.startsWith("Failed to read Lua:")) {
+                readFailure.set(message);
+            }
+        };
+        MessagesCentral central = MessagesCentral.getInstance();
+        central.addListener(listener);
+        try {
+            harness.runPendingCommunicationTasks();
+            flushEdt();
 
-        String unsavedEdit = "-- typed before a successful ECU read\nreturn 'keep me'\n";
-        SwingUtilities.invokeAndWait(() -> editor(harness.panel).setText(unsavedEdit));
-        harness.statusListener.onConnectionStatus(true);
-        harness.runPendingCommunicationTasks();
-        flushEdt();
+            String unsavedEdit = "-- typed before a successful ECU read\nreturn 'keep me'\n";
+            SwingUtilities.invokeAndWait(() -> editor(harness.panel).setText(unsavedEdit));
+            harness.statusListener.onConnectionStatus(true);
+            harness.runPendingCommunicationTasks();
+            flushEdt();
 
-        AtomicReference<String> visibleText = new AtomicReference<>();
-        SwingUtilities.invokeAndWait(() -> visibleText.set(editor(harness.panel).getText()));
-        assertEquals(unsavedEdit, visibleText.get(),
-            "A failed initial read must not make later user edits eligible for replacement");
+            AtomicReference<String> visibleText = new AtomicReference<>();
+            SwingUtilities.invokeAndWait(() -> visibleText.set(editor(harness.panel).getText()));
+            assertEquals(unsavedEdit, visibleText.get(),
+                "A failed initial read must not make later user edits eligible for replacement");
+            assertEquals("Failed to read Lua: Unable to read the Lua script from the ECU.", readFailure.get());
+        } finally {
+            central.removeListener(listener);
+        }
     }
 
     @Test

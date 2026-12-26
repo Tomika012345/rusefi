@@ -95,7 +95,7 @@ void setGDIFueling() {
 }
 
 /* Cylinder to bank mapping */
-void setLeftRightBanksNeedBetterName() {
+void setOddEvenCylinderBanks() {
     for (size_t i = 0; i < engineConfiguration->cylindersCount; i++) {
       // zero-based index
 	    engineConfiguration->cylinderBankSelect[i] = i % 2;
@@ -282,13 +282,13 @@ bool applyDefaultsOrFixAfterBurn(const engine_configuration_s* previousConfigura
 
 	// Seed fields absent in older tunes without overwriting a deliberately one-sided limit.
 	if (engineConfiguration->vvtIntake_iTermMin == 0 && engineConfiguration->vvtIntake_iTermMax == 0) {
-		engineConfiguration->vvtIntake_iTermMin = -1000;
-		engineConfiguration->vvtIntake_iTermMax = 1000;
+		engineConfiguration->vvtIntake_iTermMin = -50;
+		engineConfiguration->vvtIntake_iTermMax = 50;
 		changed = true;
 	}
 	if (engineConfiguration->vvtExhaust_iTermMin == 0 && engineConfiguration->vvtExhaust_iTermMax == 0) {
-		engineConfiguration->vvtExhaust_iTermMin = -1000;
-		engineConfiguration->vvtExhaust_iTermMax = 1000;
+		engineConfiguration->vvtExhaust_iTermMin = -50;
+		engineConfiguration->vvtExhaust_iTermMax = 50;
 		changed = true;
 	}
 	if (config->vvtAdvDistanceBinsIntake[VVT_ADV_DISTANCE_SIZE - 1] == 0) {
@@ -348,7 +348,7 @@ void setDefaultBaseEngine() {
   engineConfiguration->isTuningDetectorEnabled = true;
 
   for (size_t i = 0; i < engineConfiguration->cylindersCount; i++) {
-    // one knock sensor by default. See also 'setLeftRightBanksNeedBetterName()'
+    // one knock sensor by default. See also 'setOddEvenCylinderBanks()'
     // zero-based index
     engineConfiguration->cylinderBankSelect[i] = 0;
   }

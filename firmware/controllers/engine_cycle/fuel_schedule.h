@@ -21,7 +21,7 @@ public:
 	bool update();
 
 	// Call this every decoded trigger tooth.  It will schedule any relevant events for this injector.
-	void onTriggerTooth(efitick_t nowNt, float currentPhase, float nextPhase);
+	void onTriggerTooth(efitick_t nowNt, float currentPhase, float nextPhase, bool allowInjection = true);
 
 	// [tag:wall_fuel_telemetry] SD log field addresses must be constant expressions in production.
 	constexpr WallFuel& getWallFuel() {
@@ -35,20 +35,32 @@ public:
 	CylinderMask calculateInjectorOutputMask() const;
 	uint8_t getIndex() const { return ownIndex; }
 
+	// A half-cycle correction exchanges the two slots of a shared injector bank.
+	void swapOccurrenceWith(InjectionEvent& other) {
+		if (m_injectionMode == other.m_injectionMode && m_injectionMode != IM_SEQUENTIAL) {
+			std::swap(m_minReferenceDelay, other.m_minReferenceDelay);
+		}
+	}
+
 	// Work out the start angle from scratch at the next update
 	void forgetStartAngle() {
 		m_hasStartAngle = false;
+		m_minReferenceDelay = 0;
 	}
 
 private:
 	// Whether injectionStartAngle has been worked out since the schedule was last invalidated
 	bool m_hasStartAngle = false;
+	// [tag:injection_occurrence] Crank degrees from the planned opening to its
+	// Start/Center/End reference, and from the next tooth to the earliest new reference.
+	angle_t m_referenceOffset = 0;
+	angle_t m_minReferenceDelay = 0;
 
 	// Update the injection start angle
 	bool updateInjectionAngle();
 
 	// Compute the injection start angle, compensating for injection duration and injection phase settings.
-	expected<float> computeInjectionAngle() const;
+	expected<float> computeInjectionAngle(angle_t& referenceOffset) const;
 
 	/**
 	 * This is a performance optimization for IM_SIMULTANEOUS fuel strategy.
@@ -105,7 +117,7 @@ public:
 	void invalidate();
 
 	// Call this every trigger tooth.  It will schedule all required injector events.
-	void onTriggerTooth(efitick_t nowNt, float currentPhase, float nextPhase);
+	void onTriggerTooth(efitick_t nowNt, float currentPhase, float nextPhase, bool allowInjection = true);
 
 	/**
 	 * this method schedules all fuel events for an engine cycle

@@ -2680,7 +2680,7 @@ struct engine_configuration_s {
 	 */
 	float airByRpmTaper;
 	/**
-	 * Duty cycle to use in case of a sensor failure. This duty cycle should produce the minimum possible amount of boost. This duty is also used in case any of the minimum RPM/TPS/MAP conditions are not met.
+	 * Fallback solenoid duty or @#EWG_ABBREVIATION#@ opening on sensor failure or below the RPM, TPS or MAP limits. For minimum boost with @#EWG_ABBREVIATION#@, 100% requests fully open.
 	 * units: %
 	 * offset 644
 	 */
@@ -3234,26 +3234,27 @@ struct engine_configuration_s {
 	offset 860 bit 24 */
 	bool verboseCan2 : 1 {};
 	/**
+	 * De-energize the @#WG_IN_SENTENCE#@ motor when the engine stops. Position calibration can still drive the motor with the engine stopped.
 	offset 860 bit 25 */
-	bool unusedBit_365_25 : 1 {};
+	bool disableEwgWhenEngineStopped : 1 {};
 	/**
 	offset 860 bit 26 */
-	bool unusedBit_365_26 : 1 {};
+	bool unusedBit_366_26 : 1 {};
 	/**
 	offset 860 bit 27 */
-	bool unusedBit_365_27 : 1 {};
+	bool unusedBit_366_27 : 1 {};
 	/**
 	offset 860 bit 28 */
-	bool unusedBit_365_28 : 1 {};
+	bool unusedBit_366_28 : 1 {};
 	/**
 	offset 860 bit 29 */
-	bool unusedBit_365_29 : 1 {};
+	bool unusedBit_366_29 : 1 {};
 	/**
 	offset 860 bit 30 */
-	bool unusedBit_365_30 : 1 {};
+	bool unusedBit_366_30 : 1 {};
 	/**
 	offset 860 bit 31 */
-	bool unusedBit_365_31 : 1 {};
+	bool unusedBit_366_31 : 1 {};
 	/**
 	 * offset 864
 	 */
@@ -6356,7 +6357,7 @@ struct engine_configuration_s {
 	bool canSnifferIncludeBus : 1 {};
 	/**
 	offset 3620 bit 4 */
-	bool unusedBit_Fancy5 : 1 {};
+	bool useCustomSdLoggingProfile : 1 {};
 	/**
 	offset 3620 bit 5 */
 	bool unusedBit_Fancy6 : 1 {};
@@ -7990,7 +7991,7 @@ struct engine_configuration_s {
 	offset 4152 bit 31 */
 	bool unusedBit_1448_31 : 1 {};
 	/**
-	 * Intake VVT integral minimum. Both integral limits zero restore defaults of -1000 and 1000.
+	 * Intake VVT integral minimum. Applies in both basic and advanced modes.
 	 * units: %
 	 * offset 4156
 	 */
@@ -8002,7 +8003,7 @@ struct engine_configuration_s {
 	 */
 	int16_t vvtIntake_iTermMax;
 	/**
-	 * Exhaust VVT integral minimum. Both integral limits zero restore defaults of -1000 and 1000.
+	 * Exhaust VVT integral minimum. Applies in both basic and advanced modes.
 	 * units: %
 	 * offset 4160
 	 */
@@ -9879,7 +9880,7 @@ struct persistent_config_s {
 	 * units: deg
 	 * offset 16080
 	 */
-	scaled_channel<int8_t, 10, 1> trailingSparkTable[TRAILING_SPARK_SIZE][TRAILING_SPARK_RPM_SIZE] = {};
+	scaled_channel<uint8_t, 10, 1> trailingSparkTable[TRAILING_SPARK_SIZE][TRAILING_SPARK_RPM_SIZE] = {};
 	/**
 	 * units: rpm
 	 * offset 16096
@@ -10208,8 +10209,16 @@ struct persistent_config_s {
 	 * offset 17704
 	 */
 	float vvtAdvDutyExhaust[VVT_ADV_OILP_SIZE] = {};
+	/**
+	 * offset 17728
+	 */
+	uint8_t sdLoggingFieldMask[SD_LOGGING_FIELD_MASK_SIZE] = {};
+	/**
+	 * offset 17984
+	 */
+	uint32_t sdLoggingSchemaId;
 };
-static_assert(sizeof(persistent_config_s) == 17728);
+static_assert(sizeof(persistent_config_s) == 17988);
 
 // end
 // this section was generated automatically by rusEFI tool config_definition-all.jar based on (unknown script) integration/rusefi_config.txt

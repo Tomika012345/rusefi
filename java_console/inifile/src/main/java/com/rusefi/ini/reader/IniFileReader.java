@@ -53,7 +53,8 @@ public class IniFileReader {
                 maintainedConstantExpressions,
                 pcVariableDefaults,
                 pcScalarVariables,
-                pcVariableNames);
+                pcVariableNames,
+                pcStringVariables);
     }
     private static final Logging log = Logging.getLogging(IniFileReader.class);
     public static final String RUSEFI_INI_PREFIX = "rusefi";
@@ -74,6 +75,7 @@ public class IniFileReader {
     private final Map<String, Double> pcVariableDefaults = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private final Set<String> pcScalarVariables = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     private final Set<String> pcVariableNames = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    private final Map<String, Integer> pcStringVariables = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
     private String dialogId;
     private String dialogUiName;
@@ -187,8 +189,10 @@ public class IniFileReader {
                 && settingSelectorsOfCurrentDialog.isEmpty() && orderedEntriesOfCurrentDialog.isEmpty()) {
             return;
         }
-        if (dialogUiName == null)
-            dialogUiName = dialogId;
+        if (dialogUiName == null) {
+            // a dialog declared without a title is a layout container: its key is an internal id, not a title
+            dialogUiName = "";
+        }
         // Store dialogs by their key (dialogId), not by UI name, for easier panel resolution
         dialogs.put(dialogId, new DialogModel(dialogId, dialogUiName, fieldsOfCurrentDialog, commandsOfCurrentDialog, panelsOfCurrentDialog, indicatorsOfCurrentDialog, readoutsOfCurrentDialog, currentReadoutColumns, gaugeNamesOfCurrentDialog, dialogTopicHelp, dialogLayoutHint, orderedEntriesOfCurrentDialog, settingSelectorsOfCurrentDialog));
         dialogId = null;
@@ -487,6 +491,19 @@ public class IniFileReader {
             handlePcVariableArray(list);
             return;
         }
+        if (FIELD_TYPE_STRING.equals(list.get(1))) {
+            if (list.size() >= 5 && "ASCII".equalsIgnoreCase(list.get(2))) {
+                try {
+                    int length = Integer.parseInt(list.get(4));
+                    if (length > 0) {
+                        pcStringVariables.put(list.getFirst(), length);
+                    }
+                } catch (NumberFormatException e) {
+                    log.warn("Skipping PC string with invalid length: " + list.getFirst());
+                }
+            }
+            return;
+        }
         if (FIELD_TYPE_SCALAR.equals(list.get(1))) {
             if (isNumeric(list.get(3))) {
                 // The legacy offset-bearing form is not a [PcVariables] scalar declaration.
@@ -692,7 +709,10 @@ public class IniFileReader {
 
         String uiFieldName = list.isEmpty() ? "" : list.removeFirst();
 
-        String key = list.isEmpty() ? null : list.removeFirst();
+        // A label-only field can omit the constant. Tokenization skips the empty
+        // slot, so leave the first condition in place for expressionAt().
+        boolean labelOnly = !runtimeValue && !list.isEmpty() && PanelModel.isExpression(list.getFirst());
+        String key = list.isEmpty() || labelOnly ? null : list.removeFirst();
 
         if (runtimeValue && (dialogId == null || key == null || key.isEmpty())) {
             return;
@@ -702,19 +722,10 @@ public class IniFileReader {
             key = uiFieldName;
         }
 
-        // Scan remaining tokens for {…} expressions
-        String enableExpression = null;
-        String visibleExpression = null;
-        for (String token : list) {
-            if (PanelModel.isExpression(token)) {
-                if (enableExpression == null) {
-                    enableExpression = token;
-                } else {
-                    visibleExpression = token;
-                    break;
-                }
-            }
-        }
+        // The conditions are positional: enable, then visible. A placeholder such as a bare "1"
+        // holds the enable position open and means "always enabled".
+        String enableExpression = expressionAt(list, 0);
+        String visibleExpression = expressionAt(list, 1);
 
         if (runtimeValue) {
             // Runtime channels are read-only and must not enter the editable constants list.
@@ -725,6 +736,14 @@ public class IniFileReader {
             registerUiField(key, uiFieldName, enableExpression, visibleExpression);
         }
         log.debug("IniFileModel: Field label=[" + uiFieldName + "] : key=[" + key + "]");
+    }
+
+    private static String expressionAt(List<String> tokens, int index) {
+        if (index >= tokens.size()) {
+            return null;
+        }
+        String token = tokens.get(index);
+        return PanelModel.isExpression(token) ? token : null;
     }
 
     private void registerUiField(String key, String uiFieldName, String enableExpression, String visibleExpression) {

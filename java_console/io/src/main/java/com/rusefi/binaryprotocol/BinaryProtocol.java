@@ -46,6 +46,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.BitSet;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
@@ -94,7 +95,133 @@ public class BinaryProtocol {
     private final Object publicationLock = new Object();
     private final Integer blockingFactorOverride;
     private final LongSupplier currentTimeMillis;
-    private boolean mainPageBurnPending;
+    private volatile boolean mainPageBurnPending;
+    private DataListener saveTextListener;
+    private TrackedSaveClient fallbackSaveClient;
+    private final Map<Integer, SecondaryWrites> secondaryWrites = new java.util.HashMap<>();
+    private volatile String saveProgress;
+    private volatile java.util.function.Consumer<String> saveProgressListener = message -> { };
+
+    public String getSaveProgress() { return saveProgress; }
+
+    public boolean isMainPageBurnPending() { return mainPageBurnPending; }
+
+    public void setSaveProgressListener(java.util.function.Consumer<String> listener) {
+        saveProgressListener = listener == null ? message -> { } : listener;
+    }
+
+    private TrackedSaveClient saveClient() {
+        TrackedSaveClient client = linkManager.getTrackedSaveClient();
+        if (client != null) return client;
+        if (fallbackSaveClient == null) fallbackSaveClient = new TrackedSaveClient();
+        return fallbackSaveClient;
+    }
+
+    private static class SecondaryWrites {
+        final byte[] bytes;
+        final BitSet written = new BitSet();
+        SecondaryWrites(int size) { bytes = new byte[size]; }
+    }
+
+    public static class SavedTuneChangedException extends IllegalStateException {
+        public final int page;
+        public final ConfigurationImage image;
+        SavedTuneChangedException(int page, ConfigurationImage image) {
+            super("The ECU saved corrected settings. Review the refreshed tune before saving further changes.");
+            this.page = page;
+            this.image = image;
+        }
+    }
+
+    private TrackedSaveClient.Transport saveTransport;
+
+    private TrackedSaveClient.Transport saveTransport() {
+        if (saveTransport == null) saveTransport = createSaveTransport();
+        return saveTransport;
+    }
+
+    private TrackedSaveClient.Transport createSaveTransport() {
+        return new TrackedSaveClient.Transport() {
+            @Override public byte[] exchange(char command, byte[] payload) {
+                return executeCommand(command, payload, "tracked save");
+            }
+            @Override public byte[] page(int page) { return expectedSavePage(page); }
+            @Override public long nowMillis() { return currentTimeMillis.getAsLong(); }
+            @Override public boolean isClosed() { return stream.isClosed(); }
+            @Override public void idle() {
+                if (saveTextListener != null && linkManager.getNeedPullData() && !stream.isClosed()) {
+                    // Stay on the communication thread: ordinary mutations remain queued while
+                    // telemetry and text are explicitly serviced between save-status queries.
+                    isGoodOutputChannels = requestOutputChannels(currentOutputDemand());
+                    pollPendingText(saveTextListener, System.nanoTime());
+                }
+                try {
+                    TimeUnit.MILLISECONDS.sleep(250);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new TrackedSaveClient.UnconfirmedSaveException("Save interrupted; completion unconfirmed.");
+                }
+            }
+            @Override public void progress(String message) {
+                if (!Objects.equals(saveProgress, message)) {
+                    saveProgress = message;
+                    saveProgressListener.accept(message);
+                }
+            }
+            @Override public void completed(TrackedSaveClient.Status status) {
+                if (status.page == 0) mainPageBurnPending = false;
+                secondaryWrites.remove(status.page);
+                refreshSavedTune(status);
+            }
+        };
+    }
+
+    /**
+     * Tracked track only, see [tag:legacy_burn_vs_tracked_save] at {@link #savePage}.
+     *
+     * @return the confirmed save, or null if this connection must use legacy Burn: no INI, a remote
+     * support operator, or firmware without the extension. A rejected, failed or unconfirmed save
+     * throws instead; it must not be retried as a legacy Burn, which would skip the ECU's checks.
+     */
+    public TrackedSaveClient.Status tryTrackedSave(int page) {
+        if (iniFile == null || linkManager.isRemoteSupportOperator()) return null;
+        return saveClient().save(saveTransport(), page);
+    }
+
+    private void refreshSavedTune(TrackedSaveClient.Status result) {
+        if (result == null || !result.refreshRequired) return;
+        byte[] bytes = readFromPage(result.page, 0, savePageSize(result.page));
+        if (bytes == null || TrackedSaveClient.crc(bytes) != result.crc) {
+            throw new TrackedSaveClient.UnconfirmedSaveException("Saved corrected tune could not be refreshed. Reload from the ECU.");
+        }
+        ConfigurationImage image = new ConfigurationImage(bytes.length, getWireByteOrder());
+        System.arraycopy(bytes, 0, image.getContent(), 0, bytes.length);
+        if (result.page == 0) state.setConfigurationImage(image);
+        throw new SavedTuneChangedException(result.page, image);
+    }
+
+    private int savePageSize(int page) {
+        if (iniFile.getMetaInfo() == null) throw new IllegalStateException("Missing tune page metadata");
+        for (int i = 0; i < iniFile.getMetaInfo().getnPages(); i++) {
+            if (iniFile.getMetaInfo().getPageIdentifier(i) == page) return iniFile.getMetaInfo().getPageSize(i);
+        }
+        throw new IllegalArgumentException("Unknown tune page " + page);
+    }
+
+    private byte[] expectedSavePage(int page) {
+        ConfigurationImage main = page == 0 ? getControllerConfiguration() : null;
+        if (main != null && main.getSize() == savePageSize(page)) return main.getContent();
+        byte[] bytes = readFromPage(page, 0, savePageSize(page));
+        SecondaryWrites writes = secondaryWrites.get(page);
+        if (bytes != null && writes != null) {
+            for (int bit = writes.written.nextSetBit(0); bit >= 0; bit = writes.written.nextSetBit(bit + 1)) {
+                if (bytes[bit] != writes.bytes[bit]) {
+                    throw new IllegalStateException("ECU RAM changed after upload. Reload before saving page " + page);
+                }
+            }
+        }
+        return bytes;
+    }
     private static final int SCATTER_PAGE = 0x0100;
     private static final int MAX_FRESH_SCATTER_PROBES = 3;
     private Boolean scatterSupported;
@@ -243,25 +370,34 @@ public class BinaryProtocol {
     }
 
     public void doSend(final String command, boolean fireEvent) throws InterruptedException {
-        log.info("Sending [" + command + "]");
-        if (fireEvent && LinkManager.LOG_LEVEL.isDebugEnabled()) {
-            communicationLoggingListener.onPortHolderMessage(BinaryProtocol.class, "Sending [" + command + "]");
-        }
+        doSend(command, fireEvent, Timeouts.COMMAND_QUEUE_TIMEOUT_MS, Timeouts.COMMAND_TIMEOUT_SEC * 1000L);
+    }
 
-        Future f = linkManager.submit(new Runnable() {
-            @Override
-            public void run() {
-                sendTextCommand(command);
+    // Millisecond budgets keep queue/dispatch coverage deterministic without long sleeps.
+    void doSend(final String command, boolean fireEvent, long queueTimeoutMs, long executionTimeoutMs)
+            throws InterruptedException {
+        log.info("Queuing [" + command + "]");
+        CountDownLatch started = new CountDownLatch(1);
+        FutureTask<Boolean> send = new FutureTask<>(() -> {
+            started.countDown();
+            log.info("Sending [" + command + "]");
+            if (fireEvent && LinkManager.LOG_LEVEL.isDebugEnabled()) {
+                communicationLoggingListener.onPortHolderMessage(BinaryProtocol.class, "Sending [" + command + "]");
             }
-
-            @Override
-            public String toString() {
-                return "Runnable for " + command;
-            }
+            return sendTextCommand(command);
         });
+        linkManager.submit(send);
 
+        boolean timedOut;
         try {
-            f.get(Timeouts.COMMAND_TIMEOUT_SEC, TimeUnit.SECONDS);
+            // A large Lua/configuration transfer can occupy this executor for
+            // longer than the command's wire timeout. Start that budget only
+            // once this command is dispatched, preserving serialized ECU I/O.
+            if (!started.await(queueTimeoutMs, TimeUnit.MILLISECONDS)) {
+                log.error("timeout waiting for command queue [" + command + "] giving up");
+                return;
+            }
+            timedOut = send.get(executionTimeoutMs, TimeUnit.MILLISECONDS);
         } catch (ExecutionException e) {
             if (e.getCause() instanceof OwnerMutationGate.MutationBlockedException) {
                 throw (OwnerMutationGate.MutationBlockedException) e.getCause();
@@ -270,15 +406,23 @@ public class BinaryProtocol {
         } catch (TimeoutException e) {
             log.error("timeout sending [" + command + "] giving up: " + e);
             return;
+        } finally {
+            // Cancel work still in the queue, but never interrupt an in-flight
+            // transaction: after a wire timeout its outcome can be ambiguous.
+            send.cancel(false);
         }
-        /**
-         * this here to make CommandQueue happy
-         */
-        linkManager.getCommandQueue().handleConfirmationMessage(CommandQueue.CONFIRMATION_PREFIX + command);
+        if (!timedOut) {
+            linkManager.getCommandQueue().handleConfirmationMessage(CommandQueue.CONFIRMATION_PREFIX + command);
+        } else {
+            log.error("ECU did not acknowledge command [" + command + "]");
+        }
     }
 
     @Nullable
     public static String getSignature(IoStream stream) throws IOException {
+        if (stream instanceof PCanIoStream) {
+            return ((PCanIoStream) stream).readSignature();
+        }
         // Drop bytes that arrived between port open and now
         IncomingDataBuffer buffer = stream.getDataBuffer();
         if (buffer.getPendingCount() > 0) {
@@ -465,6 +609,7 @@ public class BinaryProtocol {
     }
 
     Thread startPullThread(final DataListener textListener) {
+        saveTextListener = textListener;
         if (!linkManager.COMMUNICATION_QUEUE.isEmpty()) {
             log.info("Current queue size: " + linkManager.COMMUNICATION_QUEUE.size());
         }
@@ -747,7 +892,15 @@ public class BinaryProtocol {
 
             byte[] packet = smartPacketPrefix(offset, requestSize);
 
-            byte[] response = executeCommand(Integration.TS_READ_COMMAND, packet, "load image offset=" + offset);
+            String message = "load image offset=" + offset;
+            byte[] response = executeWhenReady(Integration.TS_READ_COMMAND, packet, message);
+            // After a known gap the CAN stream drains the failed reply before the next write.
+            if (response == null && stream instanceof PCanIoStream && !stream.isClosed()
+                    && currentTimeMillis.getAsLong() - start < Timeouts.READ_IMAGE_TIMEOUT
+                    && stream.getDataBuffer().hasFailedResponse()) {
+                log.info("Retrying image read after CAN frame loss at offset " + offset);
+                response = executeWhenReady(Integration.TS_READ_COMMAND, packet, message);
+            }
 
             if (!checkResponseCode(response) || response.length != requestSize + 1) {
                 if (extractCode(response) == TS_RESPONSE_OUT_OF_RANGE) {
@@ -839,16 +992,38 @@ public class BinaryProtocol {
             }
             int thisRead = Math.min(size - idx, blockingFactor);
             byte[] packet = smartPacketPrefix(page, offset + idx, thisRead);
-            byte[] response = executeCommand(Integration.TS_READ_COMMAND, packet,
+            byte[] response = executeWhenReady(Integration.TS_READ_COMMAND, packet,
                 "readFromPage page=" + page + " offset=" + (offset + idx) + " size=" + thisRead);
             if (!checkResponseCode(response) || response.length != thisRead + 1) {
-                log.error("readFromPage failed at page=" + page + " offset=" + (offset + idx));
+                log.error("readFromPage failed at page=" + page + " offset=" + (offset + idx)
+                    + " response=" + getCode(response));
                 return null;
             }
             System.arraycopy(response, 1, result, idx, thisRead);
             idx += thisRead;
         }
         return result;
+    }
+
+    // A settings save may temporarily reject requests. Only retry an explicit busy reply:
+    // a missing or malformed reply does not tell us whether the ECU processed the request.
+    private byte[] executeWhenReady(char opcode, byte[] packet, String message) {
+        long deadline = currentTimeMillis.getAsLong() + Timeouts.BINARY_IO_TIMEOUT;
+        byte[] response;
+        do {
+            response = executeCommand(opcode, packet, message);
+            if (!checkResponseCode(response, (byte) Integration.TS_RESPONSE_OVERRUN) || response.length != 1
+                    || currentTimeMillis.getAsLong() >= deadline) {
+                return response;
+            }
+            try {
+                Thread.sleep(50);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+        } while (!stream.isClosed() && currentTimeMillis.getAsLong() < deadline);
+        return response;
     }
 
     public byte @NotNull [] smartPacketPrefix(int offset, int requestSize) {
@@ -925,6 +1100,8 @@ public class BinaryProtocol {
     private static String getCode(byte[] response) {
         int b = extractCode(response);
         switch (b) {
+            case Integration.TS_RESPONSE_OVERRUN:
+                return "OVERRUN";
             case TS_RESPONSE_CRC_FAILURE:
                 return "CRC_FAILURE";
             case TS_RESPONSE_UNRECOGNIZED_COMMAND:
@@ -953,7 +1130,7 @@ public class BinaryProtocol {
     @Nullable
     Integer getValidatedCrcFromController(int configSize) {
         byte[] packet = createRequestCrcPayload(configSize);
-        byte[] response = executeCommand(Integration.TS_CRC_CHECK_COMMAND, packet, "get CRC32");
+        byte[] response = executeWhenReady(Integration.TS_CRC_CHECK_COMMAND, packet, "get CRC32");
 
         if (checkResponseCode(response) && response.length == 5) {
             ByteBuffer bb = ByteBuffer.wrap(response, 1, 4);
@@ -997,7 +1174,10 @@ public class BinaryProtocol {
     }
 
     private byte[] exchangeCommand(char opcode, byte[] packet, String msg, int timeoutMs) {
-        byte[] response = doExecute(opcode, packet, msg, stream, timeoutMs);
+        if (!isReadOnlyOpcode(opcode) && opcode != TrackedSaveClient.BEGIN && saveClient().hasPending()) {
+            refreshSavedTune(saveClient().beforeMutation(saveTransport()));
+        }
+        byte[] response = doExecute(opcode, packet, msg, timeoutMs);
         if (response != null) {
             // A completed round trip keeps the watchdog from restarting a healthy link
             // during long operations that delay output polling.
@@ -1114,7 +1294,7 @@ public class BinaryProtocol {
      * opcodes require an explicit owner authorization while a lease is active.
      */
     public static boolean isReadOnlyOpcode(char opcode) {
-        return opcode == Integration.TS_HELLO_COMMAND
+        return opcode == TrackedSaveClient.STATUS || opcode == Integration.TS_HELLO_COMMAND
             || opcode == Integration.TS_GET_FIRMWARE_VERSION
             || opcode == Integration.TS_CRC_CHECK_COMMAND
             || opcode == Integration.TS_CRC32_CHECK_COMMAND
@@ -1125,10 +1305,13 @@ public class BinaryProtocol {
             || opcode == Integration.TS_GET_CONFIG_ERROR;
     }
 
-    private static byte @Nullable [] doExecute(char opcode, byte[] packet, String msg, IoStream stream, int timeoutMs) {
+    private byte @Nullable [] doExecute(char opcode, byte[] packet, String msg, int timeoutMs) {
         if (stream.isClosed())
             return null;
 
+        // The CAN transport can mark the link disconnected before throwing its write failure.
+        boolean establishedCan = stream instanceof PCanIoStream && linkManager.getNotifyGlobalStatusOnClose()
+            && ConnectionStatusLogic.INSTANCE.getValue() == ConnectionStatusValue.CONNECTED;
         byte[] fullRequest = getFullRequest((byte) opcode, packet);
 
         try {
@@ -1140,6 +1323,9 @@ public class BinaryProtocol {
         } catch (IOException e) {
             log.error(msg + ": executeCommand failed: " + e);
             stream.close();
+            if (establishedCan) {
+                linkManager.onCanTransportFailure(this);
+            }
             return null;
         }
     }
@@ -1212,6 +1398,18 @@ public class BinaryProtocol {
                 // The separately cached loaded baseline remains unchanged.
                 state.recordPage0Write(content, contentOffset, ecuOffset, size);
                 mainPageBurnPending = true;
+            } else if (iniFile != null) {
+                // Some legacy/test INIs omit page metadata. They cannot use tracked saves.
+                if (iniFile.getMetaInfo() != null) {
+                    for (int i = 0; i < iniFile.getMetaInfo().getnPages(); i++) {
+                        if (iniFile.getMetaInfo().getPageIdentifier(i) != page) continue;
+                        int pageSize = iniFile.getMetaInfo().getPageSize(i);
+                        SecondaryWrites writes = secondaryWrites.computeIfAbsent(page, key -> new SecondaryWrites(pageSize));
+                        System.arraycopy(content, contentOffset, writes.bytes, ecuOffset, size);
+                        writes.written.set(ecuOffset, ecuOffset + size);
+                        break;
+                    }
+                }
             }
             return;
         }
@@ -1220,6 +1418,7 @@ public class BinaryProtocol {
             + ", ECU offset " + ecuOffset + ", size " + size);
     }
 
+    /** Saves page 0 if it has unsaved writes. Prefers the tracked save, see {@link #savePage}. */
     public void burn() {
         if (stream.isClosed()) {
             throw new IllegalStateException("ECU connection is closed; cannot burn configuration");
@@ -1230,7 +1429,7 @@ public class BinaryProtocol {
 
         long start = System.currentTimeMillis();
         while (!stream.isClosed() && (System.currentTimeMillis() - start < Timeouts.BINARY_IO_TIMEOUT)) {
-            if (BurnCommand.execute(this)) {
+            if (savePage(0)) {
                 log.info("BURN OK");
                 mainPageBurnPending = false;
                 return;
@@ -1247,8 +1446,29 @@ public class BinaryProtocol {
         throw new IllegalStateException("ECU burn failed");
     }
 
+    /**
+     * [tag:legacy_burn_vs_tracked_save] The ECU accepts two independent ways to save a page:
+     * <ul>
+     * <li>Legacy Burn, 'B' ({@link BurnCommand}): what TunerStudio sends. It saves the ECU's current
+     * RAM, whoever changed it. The reply means accepted, not written to flash.</li>
+     * <li>Tracked save, SAVE_BEGIN_V1 / SAVE_STATUS_V1 ({@link TrackedSaveClient}): used by the
+     * console. It names the RAM CRC the client expects, so the ECU rejects a tune the client has
+     * not seen, and it reports when the flash write finished.</li>
+     * </ul>
+     * This method is the only place that chooses between them. Keep BurnCommand free of tracked
+     * saves: its callers rely on TunerStudio-compatible behavior, including after the ECU changed
+     * its own RAM.
+     *
+     * @return true if saved (tracked) or accepted (legacy)
+     */
+    private boolean savePage(int page) {
+        boolean confirmed = tryTrackedSave(page) != null;
+        return confirmed || BurnCommand.execute(this, page);
+    }
+
+    /** Saves one page unconditionally. Prefers the tracked save, see {@link #savePage}. */
     public boolean burnPage(int pageIdentifier) {
-        boolean result = BurnCommand.execute(this, pageIdentifier);
+        boolean result = savePage(pageIdentifier);
         if (result && pageIdentifier == 0) {
             mainPageBurnPending = false;
         }
@@ -1310,6 +1530,12 @@ public class BinaryProtocol {
             return false;
         }
         return true;
+    }
+
+    /** Execute inline on the communication thread. An ACK confirms dispatch, not command output. */
+    public boolean executeTextCommandOnLinkThread(String text) {
+        byte[] response = executeWhenReady(Integration.TS_EXECUTE, getTextCommandBytesOnlyText(text), "execute");
+        return checkResponseCode(response) && response.length == 1;
     }
 
     public static byte[] getTextCommandBytes(String text) {
@@ -1589,15 +1815,17 @@ public class BinaryProtocol {
         return scatterSupported;
     }
 
-    private boolean readScatter(OutputChannelPollPlan plan, byte[] buffer, BitSet valid) {
+    private enum ScatterResult { PACKED, USE_RANGES, TRANSPORT_FAILURE }
+
+    private ScatterResult readScatter(OutputChannelPollPlan plan, byte[] buffer, BitSet valid) {
         List<OutputChannelPollPlan.Range> entries = plan.getScatterEntries();
         if (entries.isEmpty() || linkManager.isRemoteSupportOperator()
                 || currentTimeMillis.getAsLong() < scatterRetryAfterMillis) {
-            return false;
+            return ScatterResult.USE_RANGES;
         }
         int size = entries.stream().mapToInt(OutputChannelPollPlan.Range::getSize).sum();
         if (size > getBlockingFactor() || !hasFreshScatter()) {
-            return false;
+            return ScatterResult.USE_RANGES;
         }
         try {
             if (!entries.equals(installedScatterEntries)) {
@@ -1625,23 +1853,28 @@ public class BinaryProtocol {
                 valid.set(offset, offset + entry.getSize());
                 source += entry.getSize();
             }
-            return true;
+            return ScatterResult.PACKED;
         } catch (OwnerMutationGate.MutationBlockedException blocked) {
             // An owner lease can start while the poll is queued. Range reads remain available.
-            return false;
+            return ScatterResult.USE_RANGES;
         }
     }
 
-    private boolean scatterFailed(byte[] response) {
+    private ScatterResult scatterFailed(byte[] response) {
+        // A missing reply says nothing about scatter support. End this poll and
+        // retry the same layout next time. An unacknowledged table stays uninstalled.
+        if (response == null || stream.isClosed()) {
+            return ScatterResult.TRANSPORT_FAILURE;
+        }
         installedScatterEntries = null;
-        if (response != null && response.length == 1
+        if (response.length == 1
                 && Byte.toUnsignedInt(response[0]) == Integration.TS_RESPONSE_UNRECOGNIZED_COMMAND) {
             scatterSupported = false;
             log.warn("ECU rejected scatter command, using output range reads for this connection");
         }
-        // Flash-busy GPEC2A serves O reads in RAM and rejects scatter until normal service resumes.
+        // During a flash write the ECU may serve range reads from RAM while rejecting scatter.
         scatterRetryAfterMillis = currentTimeMillis.getAsLong() + 1000;
-        return false;
+        return ScatterResult.USE_RANGES;
     }
 
     boolean requestOutputChannels(OutputChannelDemand demand) {
@@ -1671,7 +1904,12 @@ public class BinaryProtocol {
         reassemblyBuffer[0] = Integration.TS_RESPONSE_OK;
         BitSet validBytes = new BitSet(ochBlockSize);
 
-        boolean readPacked = batch == null && readScatter(plan, reassemblyBuffer, validBytes);
+        ScatterResult scatter = batch == null && !saveClient().isWaiting()
+            ? readScatter(plan, reassemblyBuffer, validBytes) : ScatterResult.USE_RANGES;
+        if (scatter == ScatterResult.TRANSPORT_FAILURE) {
+            return false;
+        }
+        boolean readPacked = scatter == ScatterResult.PACKED;
         if (readPacked) {
             markOutputPollPacked();
         }

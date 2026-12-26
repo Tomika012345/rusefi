@@ -1,11 +1,19 @@
 package com.rusefi.mcp;
 
 import com.devexperts.logging.Logging;
+import com.opensr5.ConfigurationImage;
+import com.opensr5.ConfigurationImageMetaVersion0_0;
 import com.opensr5.ini.IniFileModel;
+import com.opensr5.ini.field.EnumIniField;
+import com.rusefi.core.preferences.storage.Node;
+import com.rusefi.sensor_logs.LoggingProfile;
+import com.rusefi.sensor_logs.LoggingProfiles;
+import com.rusefi.sensor_logs.SdLoggingProfile;
 import com.rusefi.binaryprotocol.BinaryProtocol;
 import com.rusefi.binaryprotocol.IniNotFoundException;
 import com.rusefi.config.generated.Integration;
 import com.rusefi.core.SensorCentral;
+import com.rusefi.enums.SD_MODE;
 import com.rusefi.core.MessagesCentral;
 import com.rusefi.tune.xml.Msq;
 import com.rusefi.sensor_logs.MlgTune;
@@ -37,10 +45,14 @@ import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.ServiceLoader;
+import java.util.Set;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
@@ -57,6 +69,7 @@ import static com.devexperts.logging.Logging.getLogging;
  *     <li><code>tools/list</code></li>
  *     <li><code>tools/call</code> for: connect, ecu_info, set_lua, get_lua, lua_reset,
  *         send_command (alias: command), read_output_channel, read_messages,
+ *         mount_to_ecu, mount_to_pc, sd_status, wait_for_sd_status, unmount_sd, sd_auto, format_sd,
  *         wait_for_message, read_tune, write_tune, start_data_logging, stop_data_logging, data_logging_status, import_ini_to_cache, download_bundle, update_firmware, reboot, reboot_to_blt — see
  *         java_console/mcp_ecu/README.md for the tool reference</li>
  *     <li><code>notifications/initialized</code></li>
@@ -110,6 +123,7 @@ public class EcuMcpServer {
 
     /** CLI: optional fixed serial port; null => autodetect on first connect. */
     private final String forcedPort;
+    private final Map<String, McpTool> extensionTools;
 
     public EcuMcpServer(String forcedPort) {
         this(forcedPort,
@@ -119,9 +133,27 @@ public class EcuMcpServer {
 
     /** Test-friendly constructor: caller supplies the transport streams. */
     public EcuMcpServer(String forcedPort, BufferedReader in, PrintStream out) {
+        this(forcedPort, in, out, ServiceLoader.load(McpToolProvider.class));
+    }
+
+    EcuMcpServer(String forcedPort, BufferedReader in, PrintStream out,
+                 Iterable<McpToolProvider> providers) {
         this.forcedPort = forcedPort;
         this.in = in;
         this.out = out;
+        extensionTools = new LinkedHashMap<>();
+        Set<String> names = new HashSet<>();
+        for (Object definition : (JSONArray) builtInToolsList().get("tools")) {
+            names.add((String) ((JSONObject) definition).get("name"));
+        }
+        for (McpToolProvider provider : providers) {
+            for (McpTool tool : provider.getTools()) {
+                if (!names.add(tool.getName())) {
+                    throw new IllegalArgumentException("Duplicate MCP tool name: " + tool.getName());
+                }
+                extensionTools.put(tool.getName(), tool);
+            }
+        }
     }
 
     /** Exposed for tests so they can drive the dispatch loop. */
@@ -177,7 +209,8 @@ public class EcuMcpServer {
 
     /** Embedded mode borrows an already connected Console; it never discovers or owns a port. */
     EcuMcpServer(LinkManager linkManager, BinaryProtocol protocol) {
-        this(null, null, null);
+        // ConsoleEcuSession has its own read-only allowlist, never board extensions.
+        this(null, null, null, Collections.emptyList());
         this.linkManager = linkManager;
         this.borrowedProtocol = protocol;
         installMessagesListener();
@@ -305,6 +338,16 @@ public class EcuMcpServer {
 
     @SuppressWarnings("unchecked")
     JSONObject toolsList() {
+        JSONObject result = builtInToolsList();
+        JSONArray tools = (JSONArray) result.get("tools");
+        for (McpTool tool : extensionTools.values()) {
+            tools.add(tool.getDefinition());
+        }
+        return result;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static JSONObject builtInToolsList() {
         JSONArray tools = new JSONArray();
         tools.add(tool("connect",
                 "Connect to the ECU (autodetect serial port unless --port was passed on startup). " +
@@ -321,12 +364,13 @@ public class EcuMcpServer {
                 "Upload a Lua script to the ECU (write LUASCRIPT, burn flash, then luareset). " +
                         "Provide either 'script' (inline source) or 'path' (file on the MCP server host); " +
                         "'script' takes precedence if both are given. " +
-                        "Returns success, bytesWritten, fieldSize, burnSucceeded.",
+                        "Returns success, bytesWritten, fieldSize, burnSucceeded and resetConfirmed. " +
+                        "Success requires burn and reset acknowledgement; verify running Lua output separately.",
                 schemaObject(new String[][]{
                         {"script", "string", "Inline Lua source. ASCII only — non-ASCII characters are not transmitted."},
                         {"path", "string", "Path to a .lua file on the MCP server host (not the client). " +
                                 "'--include <file>' directives are expanded relative to the file's directory."},
-                        {"timeoutMs", "integer", "Write + burn timeout in ms. Default 120000."}
+                        {"timeoutMs", "integer", "Write, burn and reset timeout in ms. Default 120000."}
                 }, new String[]{}, false)));
         tools.add(tool("get_lua",
                 "Read the currently-flashed Lua script from the cached controller image. " +
@@ -408,6 +452,45 @@ public class EcuMcpServer {
                             {"timeoutMs", "integer", "Command and mount confirmation timeout in ms, 1..120000. Default 20000."}
                     }, new String[]{}, false)));
         }
+        tools.add(tool("get_sd_logging_profile", "Read the current SD logging tune, selected INI keys, " +
+                "schema and full logging fallback. Applies to the next file. Independent of host logging.",
+                emptyObjectSchema()));
+        JSONObject profileSchema = schemaObject(new String[][]{
+                {"profile", "string", "full, idle, trigger or custom. Full clears the selection."},
+                {"channels", "array", "For custom only. INI output keys, e.g. MAPValue and VBatt. RPM and Time always log."},
+                {"loggerMode", "string", "Optional mlg or off. Omit to preserve the current writer. Selecting fields alone does not start logging."},
+                {"preview", "boolean", "True previews without writing. Default false applies, burns and verifies."}
+        }, new String[]{"profile"}, false);
+        JSONObject properties = (JSONObject) profileSchema.get("properties");
+        ((JSONObject) properties.get("profile")).put("enum", Arrays.asList("full", "idle", "trigger", "custom"));
+        ((JSONObject) properties.get("loggerMode")).put("enum", Arrays.asList("mlg", "off"));
+        ((JSONObject) properties.get("channels")).put("minItems", 1);
+        ((JSONObject) properties.get("channels")).put("items", Collections.singletonMap("type", "string"));
+        tools.add(tool("set_sd_logging_profile", "Apply a Tuner preset or custom INI channel list to the SD card " +
+                "logging tune. Burns to ECU unless preview=true. An open log keeps its original fields until the next file.",
+                profileSchema));
+        String[] sdTimeout = {"timeoutMs", "integer", "Total timeout in ms, 1..120000. Default 20000."};
+        JSONObject sdSchema = schemaObject(new String[][]{sdTimeout}, new String[]{}, false);
+        tools.add(tool("sd_status", "Read all nine SD channels from one fresh poll, including mode, " +
+                "FatFS error and logger state names. Mode 4 persists after formatting.", sdSchema));
+        String[][] filters = new String[SdCardMount.CHANNELS.size() + 2][];
+        filters[0] = sdTimeout;
+        filters[1] = new String[]{"mode", "string", "idle, ecu, pc, unmounted or formatting (mode 4)."};
+        int index = 2;
+        for (String channel : SdCardMount.CHANNELS) {
+            filters[index++] = new String[]{channel, "integer", "Required raw value of " + channel + " (flags use 0 or 1)."};
+        }
+        tools.add(tool("wait_for_sd_status", "Wait until all supplied filters match one fresh SD report. " +
+                "Supply at least one filter. Use sd_formating for active formatting.",
+                schemaObject(filters, new String[]{}, false)));
+        tools.add(tool("unmount_sd", "Unmount the SD card and check mode and filesystem result. " +
+                "Safely eject the PC drive first. Reconnect and check sd_status on USB disconnect.", sdSchema));
+        tools.add(tool("sd_auto", "Clear the SD ownership override and confirm automatic selection via sdinfo. " +
+                "Safely eject the PC drive first if ownership may change.", sdSchema));
+        tools.add(tool("format_sd", "Erase all data on the SD card. Safely eject the PC drive first. " +
+                "Wait for format completion and check FatFS result. Never retry automatically.",
+                schemaObject(new String[][]{sdTimeout, {"confirm", "boolean", "Must be true to erase the card."}},
+                        new String[]{"confirm"}, false)));
         tools.add(tool("stop_data_logging",
                 "Stop recording and close the MLG file. Safe to repeat; returns final recording status. " +
                         "Does not require an ECU connection.", emptyObjectSchema()));
@@ -486,7 +569,7 @@ public class EcuMcpServer {
                 }, new String[]{}, false)));
         tools.add(tool("update_firmware",
                 "Update the connected ECU via OpenBLT and migrate its configuration using the console's " +
-                        "backup/flash/restore flow. Requires running firmware over serial or SocketCAN. " +
+                        "backup/flash/restore flow. Requires running firmware over serial, PCAN, candleLight, SLCAN, or SocketCAN. " +
                         "Stops data logging. Backs up the tune before flashing; incompatible fields remain at " +
                         "firmware defaults and are reported in warnings/messages. Reconnects after the update. " +
                         "This synchronous operation may take several minutes.",
@@ -533,6 +616,21 @@ public class EcuMcpServer {
                 case "send_command":toolResult = doSendCommand(args); break;
                 case "command":    toolResult = doSendCommand(args); break;
                 case "read_output_channel": toolResult = doReadOutputChannel(args); break;
+                case "get_sd_logging_profile": toolResult = sdProfile(null, null, false); break;
+                case "set_sd_logging_profile":
+                    if (args.containsKey("preview") && !(args.get("preview") instanceof Boolean)) {
+                        return toolError("preview must be boolean");
+                    }
+                    if (args.containsKey("loggerMode") && !Arrays.asList("mlg", "off").contains(args.get("loggerMode"))) {
+                        return toolError("loggerMode must be mlg or off");
+                    }
+                    toolResult = sdProfile(parseSdProfile(args), (String) args.get("loggerMode"), Boolean.TRUE.equals(args.get("preview")));
+                    break;
+                case "sd_status":
+                case "wait_for_sd_status":
+                case "unmount_sd":
+                case "sd_auto":
+                case "format_sd": toolResult = doSd(name, args); break;
                 case "mount_to_ecu": toolResult = doMount(args, true); break;
                 case "mount_to_pc": toolResult = doMount(args, false); break;
                 case "convert_log_to_csv": toolResult = doConvertLogToCsv(args); break;
@@ -551,7 +649,12 @@ public class EcuMcpServer {
                 case "reboot":      toolResult = doReboot(Integration.CMD_REBOOT, args); break;
                 case "reboot_to_blt": toolResult = doReboot(Integration.CMD_REBOOT_OPENBLT, args); break;
                 default:
-                    return toolError("Unknown tool: " + name);
+                    McpTool extension = extensionTools.get(name);
+                    if (extension == null || borrowedProtocol != null) {
+                        return toolError("Unknown tool: " + name);
+                    }
+                    toolResult = extension.execute(this::extensionConnection, args);
+                    break;
             }
         } catch (Throwable t) {
             log.error("Tool '" + name + "' failed", t);
@@ -607,6 +710,15 @@ public class EcuMcpServer {
                 ? EcuFirmwareUpdater.validateFirmwarePath(args.get("firmwarePath")) : null;
         LinkManager lm = ensureConnected(null);
         return new EcuFirmwareUpdater().update(lm, firmware, () -> dataLogger.stop());
+    }
+
+    private McpEcuConnection extensionConnection() throws Exception {
+        if (closed) {
+            throw new IOException("MCP server is closed");
+        }
+        LinkManager link = ensureConnected(null);
+        return new McpEcuConnection(link, link.getBinaryProtocol(),
+                () -> !closed && linkManager == link);
     }
 
     private LinkManager ensureConnected(String portOrNull) throws Exception {
@@ -693,8 +805,6 @@ public class EcuMcpServer {
         o.put("fieldSize", r.fieldSize);
         o.put("burnSucceeded", r.burnSucceeded);
         o.put("resetConfirmed", r.resetConfirmed);
-        if (r.success && !r.resetConfirmed)
-            o.put("warning", "luareset not confirmed - old VM may still be running, verify a version marker or call lua_reset");
         return o;
     }
 
@@ -761,6 +871,180 @@ public class EcuMcpServer {
         String signature = String.valueOf(lm.getBinaryProtocol().signature);
         JSONObject result = EngineSnifferCapture.capture(lm, timeoutMs);
         result.put("signature", signature);
+        return result;
+    }
+
+    private static LoggingProfile parseSdProfile(JSONObject args) {
+        // Do not let a misspelled preview option turn a dry run into a burn.
+        for (Object key : args.keySet()) {
+            if (!Arrays.asList("profile", "channels", "loggerMode", "preview").contains(key)) {
+                throw new IllegalArgumentException("Unknown SD logging profile argument: " + key);
+            }
+        }
+        // Do not import or change the operator's local recording preferences.
+        LoggingProfiles profiles = new LoggingProfiles(new Node(), null);
+        Object name = args.get("profile");
+        if ("custom".equals(name)) {
+            Object keys = args.get("channels");
+            if (!(keys instanceof List) || ((List<?>) keys).isEmpty()) {
+                throw new IllegalArgumentException("custom requires a non-empty channels array");
+            }
+            LoggingProfile profile = profiles.create("SD");
+            for (Object key : (List<?>) keys) {
+                if (!(key instanceof String) || ((String) key).trim().isEmpty()) {
+                    throw new IllegalArgumentException("channels must contain non-empty INI keys");
+                }
+                profile.add(((String) key).trim());
+            }
+            return profile;
+        }
+        LoggingProfile profile = name instanceof String ? profiles.get((String) name) : null;
+        if (profile == null || args.containsKey("channels")) {
+            throw new IllegalArgumentException("Choose full, idle, trigger or custom. Only custom accepts channels");
+        }
+        return profile;
+    }
+
+    private static ConfigurationImage readProfilePage(LinkManager link, BinaryProtocol bp, IniFileModel ini) throws Exception {
+        FutureTask<ConfigurationImage> read = new FutureTask<>(() -> {
+            String signature = BinaryProtocol.getSignature(bp.getStream());
+            if (signature == null || !signature.equals(bp.signature)) {
+                throw new IOException("Cannot confirm ECU identity. Reconnect before changing the profile.");
+            }
+            // All profile settings are on page zero. Keep the whole-page CRC check.
+            return bp.readFullImageFromController(new ConfigurationImageMetaVersion0_0(
+                    ini.getMetaInfo().getPageSize(0), signature)).getConfigurationImage();
+        });
+        link.submit(read);
+        try {
+            return read.get(60, TimeUnit.SECONDS);
+        } finally {
+            read.cancel(false);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private JSONObject sdProfile(LoggingProfile requested, String loggerMode, boolean preview) throws Exception {
+        LinkManager link = ensureConnected(null);
+        BinaryProtocol bp = link.getBinaryProtocol();
+        IniFileModel ini = bp.getIniFileNullable();
+        if (!SdLoggingProfile.supported(ini)) {
+            return errorBody("SD logging profiles require matching firmware and INI with sdLogChannels and profile fields");
+        }
+        ConfigurationImage image = readProfilePage(link, bp, ini);
+        if (image == null) return errorBody("Could not read or validate the main tune page.");
+        EnumIniField writer = ini.getAllIniFields().get("sdLoggerMode") instanceof EnumIniField
+                ? (EnumIniField) ini.getAllIniFields().get("sdLoggerMode") : null;
+        SdLoggingProfile profile = new SdLoggingProfile(ini, requested == null
+                ? new LoggingProfiles(new Node(), null).get(LoggingProfile.FULL_ID) : requested);
+        JSONObject result = new JSONObject();
+        if (requested != null) {
+            ConfigurationImage target = image.clone();
+            profile.apply(target);
+            if (loggerMode != null) {
+                String label = "mlg".equals(loggerMode) ? "Full MLG" : "Off";
+                int ordinal = writer == null ? -1 : writer.getEnums().indexOf(label);
+                if (ordinal < 0) {
+                    return errorBody("Unsupported SD logger mode: " + label);
+                }
+                target.setBitValue(writer, ordinal);
+            }
+            boolean differs = !Arrays.equals(image.getContent(), target.getContent());
+            result.put("preview", preview);
+            result.put("estimate", profile.estimate());
+            result.put("unavailable", profile.unavailableChannels());
+            result.put("wouldChange", differs);
+            if (!preview && requested.getKind() == LoggingProfile.Kind.CUSTOM && !profile.unavailableChannels().isEmpty()) {
+                return errorBody("Unavailable SD channels: " + profile.unavailableChannels());
+            }
+            if (!preview && bp.isMainPageBurnPending()) {
+                return errorBody("Changes in ECU RAM have no confirmed burn. Review the tune before applying a profile.");
+            }
+            if (!preview && differs) {
+                if (bp.getControllerConfiguration() == null ||
+                        !Arrays.equals(bp.getControllerConfiguration().getContent(), image.getContent())) {
+                    return errorBody("Cached ECU tune differs from readback. Reconnect before changing the profile.");
+                }
+                TuneWriteCallbacks callbacks = new TuneWriteCallbacks();
+                if (!CalibrationsUpdater.INSTANCE.updateCalibrations(bp, link, target, callbacks)) {
+                    return errorBody("SD profile write or burn failed. " +
+                            (callbacks.lastError == null ? "Check the tune before retrying." : callbacks.lastError));
+                }
+                ConfigurationImage actual = readProfilePage(link, bp, ini);
+                if (actual == null || !Arrays.equals(target.getContent(), actual.getContent())) {
+                    return errorBody("SD profile burn could not be verified. Read the tune before retrying.");
+                }
+            }
+            result.put("changed", differs && !preview);
+            result.put("verified", differs && !preview);
+            image = target;
+        }
+        if (writer != null) {
+            result.put("loggerMode", writer.getEnums().get(image.readNumericValue(writer).intValue()));
+        }
+        boolean enabled = profile.isEnabled(image);
+        boolean mismatch = enabled && profile.storedSchemaId(image) != profile.schemaId();
+        result.put("success", true);
+        result.put("enabled", enabled);
+        result.put("schemaId", profile.schemaId());
+        result.put("storedSchemaId", profile.storedSchemaId(image));
+        result.put("schemaMismatch", mismatch);
+        result.put("effectiveProfile", enabled && !mismatch ? "selected" : "full");
+        result.put("channels", profile.selectedChannels(image));
+        return result;
+    }
+
+    private JSONObject doSd(String name, JSONObject args) throws Exception {
+        Object timeout = args.containsKey("timeoutMs") ? args.get("timeoutMs") : 20_000L;
+        if (!(timeout instanceof Number) || ((Number) timeout).doubleValue() != ((Number) timeout).longValue()
+                || ((Number) timeout).longValue() < 1 || ((Number) timeout).longValue() > 120_000) {
+            return errorBody("'timeoutMs' must be between 1 and 120000");
+        }
+        if ("format_sd".equals(name) && !Boolean.TRUE.equals(args.get("confirm"))) {
+            return errorBody("format_sd erases the card and requires confirm=true");
+        }
+        if ("wait_for_sd_status".equals(name)) {
+            String error = SdCardMount.validateWait(args);
+            if (error != null) {
+                return errorBody(error);
+            }
+        }
+        LinkManager link = ensureConnected(null);
+        SensorCentral sensors = SensorCentral.getInstance();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(((Number) timeout).longValue());
+        switch (name) {
+            case "sd_status": return SdCardMount.status(link, sensors, Collections.emptyMap(), deadline);
+            case "wait_for_sd_status": return SdCardMount.status(link, sensors, args, deadline);
+            case "unmount_sd": return SdCardMount.change(link, sensors, SD_MODE.SD_MODE_UNMOUNT, deadline);
+            case "format_sd": return SdCardMount.change(link, sensors, SD_MODE.SD_MODE_FORMAT, deadline);
+            case "sd_auto": return sdAuto(link, sensors, deadline);
+            default: throw new IllegalArgumentException(name);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    JSONObject sdAuto(LinkManager link, SensorCentral sensors, long deadline) throws Exception {
+        JSONObject before = SdCardMount.status(link, sensors, Collections.emptyMap(), deadline);
+        if (!Boolean.TRUE.equals(before.get("success"))) {
+            return before;
+        }
+        if (!Double.valueOf(1).equals(before.get("sd_present"))) {
+            return errorBody("No SD card present");
+        }
+        // Auto is an override policy. The current mode can remain unchanged.
+        SdCardMount.send(link, Integration.TS_EXECUTE, BinaryProtocol.getTextCommandBytesOnlyText("sdmode auto"), deadline);
+        JSONObject query = new JSONObject();
+        synchronized (messageLock) {
+            query.put("sinceSeq", messageSeq);
+        }
+        SdCardMount.send(link, Integration.TS_EXECUTE, BinaryProtocol.getTextCommandBytesOnlyText("sdinfo"), deadline);
+        query.put("regex", "SD enabled=.* status=.* target mode=.* auto");
+        query.put("timeoutMs", Math.max(0, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())));
+        if (!Boolean.TRUE.equals(doWaitForMessage(query).get("success"))) {
+            return errorBody("Automatic SD selection unconfirmed. Check the connection and sdinfo.");
+        }
+        JSONObject result = SdCardMount.status(link, sensors, Collections.emptyMap(), deadline);
+        result.put("automatic", true);
         return result;
     }
 
@@ -943,7 +1227,7 @@ public class EcuMcpServer {
             if (upper.contains("WARNING")) {
                 warnings.add(message);
             }
-            if (upper.contains("ERROR") || upper.contains("FAILED")) {
+            if (upper.contains("ERROR") || (lastError == null && upper.contains("FAILED"))) {
                 lastError = message;
             }
         }

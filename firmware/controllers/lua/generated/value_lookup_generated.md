@@ -410,7 +410,7 @@ CANbus thread period in ms
 Extra air taper amount
 
 ### boostControlSafeDutyCycle
-Duty cycle to use in case of a sensor failure. This duty cycle should produce the minimum possible amount of boost. This duty is also used in case any of the minimum RPM/TPS/MAP conditions are not met.
+Fallback solenoid duty or @#EWG_ABBREVIATION#@ opening on sensor failure or below the RPM, TPS or MAP limits. For minimum boost with @#EWG_ABBREVIATION#@, 100% requests fully open.
 
 ### acrRevolutions
 
@@ -657,6 +657,9 @@ If enabled we use four Push-Pull outputs to directly drive stepper idle air valv
 
 ### verboseCan2
 Print incoming and outgoing second bus CAN messages in rusEFI console
+
+### disableEwgWhenEngineStopped
+De-energize the @#WG_IN_SENTENCE#@ motor when the engine stops. Position calibration can still drive the motor with the engine stopped.
 
 ### mainRelayDisableTime
 Time after ignition turn-off before the main relay is disabled.
@@ -1957,6 +1960,9 @@ By default the idle solenoid is switched off whenever the engine is not turning,
 ### canSnifferIncludeBus
 Include CAN bus in trace using Elmue SLCAN prefixes (CAN1: none, CAN2: &, CAN3: $). Disable for standard SLCAN clients such as SavvyCAN or slcand. Reconnect the sniffer after changing this setting.
 
+### useCustomSdLoggingProfile
+
+
 ### gearDetectionUseOutputShaftSpeed
 Driveshaft reference for gear detection. Main Vehicle Speed uses wheel revolutions/km and final drive ratio. Output Shaft Speed reads shaft RPM directly and requires an OSS provider.
 
@@ -2282,13 +2288,13 @@ Add an AFR offset according to continuous time in the Engine State Machine WOT s
 VVT Advanced Mode: master enable. Replaces the fixed PID offset (Hold Duty) with an oil-pressure-based base duty curve, and the fixed PID P factor with a distance-from-target P factor curve.
 
 ### vvtIntake_iTermMin
-Intake VVT integral minimum. Both integral limits zero restore defaults of -1000 and 1000.
+Intake VVT integral minimum. Applies in both basic and advanced modes.
 
 ### vvtIntake_iTermMax
 Intake VVT integral maximum. Applies in both basic and advanced modes.
 
 ### vvtExhaust_iTermMin
-Exhaust VVT integral minimum. Both integral limits zero restore defaults of -1000 and 1000.
+Exhaust VVT integral minimum. Applies in both basic and advanced modes.
 
 ### vvtExhaust_iTermMax
 Exhaust VVT integral maximum. Applies in both basic and advanced modes.
@@ -2465,5 +2471,8 @@ Release relief at or below target plus this value. Set below the engagement thre
 
 
 ### wizardVeTable
+
+
+### sdLoggingSchemaId
 
 

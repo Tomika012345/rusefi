@@ -56,27 +56,29 @@ public abstract class IsoTpCanDecoder {
         }
 //        log.info("Decoding " + printHexBinary(data));
         int frameType = (data[isoHeaderByteIndex] >> 4) & 0xf;
+        byte[] segment = null;
         if (frameType == IsoTpConstants.ISO_TP_FRAME_FIRST || frameType == IsoTpConstants.ISO_TP_FRAME_CONSECUTIVE) {
             // [tag:isotp_duplicate_frame] A sender that misses our acknowledgement retransmits a frame
             // we already accepted. The repeat is byte-identical and directly follows the original;
             // a genuine next frame always differs in its index nibble. Drop it without touching state.
-            byte[] frame = java.util.Arrays.copyOf(data, dataSize);
-            if (java.util.Arrays.equals(frame, lastSegmentFrame)) {
+            segment = Arrays.copyOf(data, dataSize);
+            if (Arrays.equals(segment, lastSegmentFrame)) {
                 duplicateFrames++;
                 if (log.debugEnabled())
                     log.debug("Ignoring duplicated ISO-TP frame");
                 return new byte[0];
             }
-            lastSegmentFrame = frame;
-        } else {
-            lastSegmentFrame = null;
         }
         // A tuning reader may already have delivered the prefix to its binary-protocol caller.
         // Check after duplicate suppression so a retransmitted first frame is still harmless.
         if (waitingForNumBytes > 0 && (frameType == IsoTpConstants.ISO_TP_FRAME_SINGLE
                 || frameType == IsoTpConstants.ISO_TP_FRAME_FIRST)) {
-            return malformedFrame("New ISO-TP message with " + waitingForNumBytes + " bytes outstanding");
+            if (!discardIncompleteMessage()) {
+                return malformedFrame("New ISO-TP message with " + waitingForNumBytes + " bytes outstanding");
+            }
+            reset();
         }
+        lastSegmentFrame = segment;
         int numBytesAvailable;
         int frameIdx;
         int dataOffset;
@@ -157,11 +159,24 @@ public abstract class IsoTpCanDecoder {
         return bytes;
     }
 
+    /** Only a consumer that has withheld the whole prefix can safely accept a replacement. */
+    protected boolean discardIncompleteMessage() {
+        return false;
+    }
+
     protected abstract void onTpFirstFrame();
 
     /** Zero means the sender may finish without another flow-control frame. */
     protected int flowControlBlockSize() {
         return 0;
+    }
+
+    /** Upper bound on consecutive frames still in flight when a sequence gap is detected. */
+    protected int remainingBlockFrames() {
+        int capacity = 7 - isoHeaderByteIndex;
+        int frames = (waitingForNumBytes + capacity - 1) / capacity;
+        int block = flowControlBlockSize();
+        return block == 0 ? frames : Math.min(frames, block - framesInBlock);
     }
 
     protected void onTpBlockBoundary() {

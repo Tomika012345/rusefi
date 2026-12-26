@@ -49,6 +49,7 @@ WaveChart waveChart;
 #if EFI_SHAFT_POSITION_INPUT
 
 std::optional<board_raw_trigger_edge_type> custom_board_rawTriggerEdge;
+std::optional<setup_custom_bool_type> custom_board_useOneFrontCrank;
 
 TriggerCentral::TriggerCentral() :
 		vvtPosition(),
@@ -160,11 +161,17 @@ angle_t TriggerCentral::syncEnginePhaseAndReport(int divider, int remainder) {
 
 		instantRpm.offsetIndices(indexOffset);
 
+#if EFI_ENGINE_CONTROL
+		if (engineCycle == 720 && totalShift == 360) {
+			onHalfCyclePhaseCorrection();
+		}
+#endif
+
 		// Adjust phase-dependent variables
 		if (expectedNextPhase) {
-			expectedNextPhase.Value = wrapAngleMethod(expectedNextPhase.Value - totalShift, "syncEnginePhase", ObdCode::CUSTOM_ERR_6555);
+			expectedNextPhase.Value = wrapAngleMethod(expectedNextPhase.Value - totalShift, "syncExpectedPhase", ObdCode::CUSTOM_ERR_6555);
 		}
-		m_lastToothPhaseFromSyncPoint = wrapAngleMethod(m_lastToothPhaseFromSyncPoint - totalShift, "syncEnginePhase", ObdCode::CUSTOM_ERR_6555);
+		m_lastToothPhaseFromSyncPoint = wrapAngleMethod(m_lastToothPhaseFromSyncPoint - totalShift, "syncLastTooth", ObdCode::CUSTOM_ERR_6555);
 		triggerToothAngleError = 0;
 
 		// On a crank-speed trigger the sync counter parity picks which trigger cycle starts the
@@ -447,8 +454,9 @@ void handleVvtCamSignal(TriggerValue front, efitick_t nowNt, int index) {
 
 	tc->triggerState.vvtCurrentPosition = currentPosition;
 
-	if (isVvtWithRealDecoder && vvtDecoder.currentCycle.current_index != 0) {
-		// this is not sync tooth - exiting
+	// A rejected gap also resets the index to zero. Only a synchronized
+	// reference tooth may adjust crank phase or refresh VVT feedback.
+	if (isVvtWithRealDecoder && (!vvtDecoder.getShaftSynchronized() || vvtDecoder.getCurrentIndex() != 0)) {
 		return;
 	}
 
@@ -896,7 +904,7 @@ angle_t TriggerCentral::findNextTriggerToothAngle(int p_currentToothIndex) {
 			// I don't love this.
 			currentToothIndex = (currentToothIndex + 1) % engineCycleEventCount;
 			nextToothAngle = getTriggerCentral()->triggerFormDetails.eventAngles[currentToothIndex] - tdcPosition();
-			wrapAngle(nextToothAngle, "nextEnginePhase", ObdCode::CUSTOM_ERR_6555);
+			wrapAngle(nextToothAngle, "nextToothAngle", ObdCode::CUSTOM_ERR_6555);
 		} while (nextToothAngle == currentEngineDecodedPhase && --loopAllowance > 0); // '==' for float works here since both values come from 'eventAngles' array
 		if (loopAllowance == 0 && nextToothAngle != currentEngineDecodedPhase) {
 		  // HW CI fails here, looks like we sometimes change trigger while still handling it?
@@ -944,7 +952,8 @@ void TriggerCentral::handleShaftSignal(trigger_event_e signal, efitick_t timesta
 
 	// This code gathers some statistics on signals and compares accumulated periods to filter interference
 	if (engineConfiguration->useNoiselessTriggerDecoder) {
-		if (!noiseFilter.noiseFilter(timestamp, &triggerState, signal)) {
+		if (!get_board_override_result(custom_board_useOneFrontCrank, false)
+			&& !noiseFilter.noiseFilter(timestamp, &triggerState, signal)) {
 			triggerNoiseFilterDropCount++;
 			return;
 		}

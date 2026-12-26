@@ -16,6 +16,8 @@ dependencies {
     implementation project(':enum_to_string')
     implementation global_libs.json
     implementation 'com.formdev:flatlaf:3.6.1'
+    // SVG diagrams in extra settings help (MIT, Java 8 bytecode)
+    implementation 'com.github.weisj:jsvg:2.0.0'
 
     implementation("com.fifesoft:autocomplete:3.3.2")
     implementation("com.fifesoft:rsyntaxtextarea:3.6.0")
@@ -135,6 +137,7 @@ task writeScanAndUpdateArgs {
 }
 
 def customJavaUi = findProject(':custom-java-ui')
+def privateJavaUi = findProject(':private-java-ui')
 
 // Build-time Git only: installed clients read this resource without Git or Gradle.
 def clientRevision = providers.exec {
@@ -166,6 +169,10 @@ shadowJar {
         dependsOn ':custom-java-ui:classes'
         from { customJavaUi.sourceSets.main.output }
     }
+    if (privateJavaUi != null) {
+        dependsOn ':private-java-ui:classes'
+        from { privateJavaUi.sourceSets.main.output }
+    }
 
     base {
       // [dark-magic-jar] see https://github.com/rusefi/rusefi/pull/9051 for important very not obvious issue
@@ -196,4 +203,24 @@ shadowJar {
             }
         }
     }
+}
+
+// Settings help files (src/main/resources/settings_help): find the INI names of settings
+tasks.register('settingsHelpList', JavaExec) {
+    group = 'Documentation'
+    description = 'List every page, panel and setting with its INI name and help status (build/settings-help/settings-list.md)'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.rusefi.ui.widgets.tune.SettingsHelpTool'
+    workingDir = rootDir
+    systemProperty 'settingsHelp.mode', 'list'
+}
+
+tasks.register('settingsHelpStarter', JavaExec) {
+    group = 'Documentation'
+    description = 'Start a settings help file for a page or panel: --args="Closed Loop Idle"'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.rusefi.ui.widgets.tune.SettingsHelpTool'
+    workingDir = rootDir
+    // the mode is a property: --args replaces a task's args
+    systemProperty 'settingsHelp.mode', 'starter'
 }

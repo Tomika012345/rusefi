@@ -117,6 +117,9 @@ public final class NativeCanPorts {
     }
 
     public static RawCanPort rawPort(String port) {
+        if (LinkManager.isSlcanPort(port)) {
+            return new SLCANConnector(port.substring(LinkManager.SLCAN_PREFIX.length()), 6);
+        }
         if (LinkManager.isCandleLightPort(port)) {
             return new GsUsbRawPort(port, CandleLightWinUsb::open);
         }
@@ -136,6 +139,15 @@ public final class NativeCanPorts {
             return SocketCANIoStream.create(socketDevice(port));
         }
         return PCanIoStream.createStream(log::info, rawPort(port));
+    }
+
+    /** Compare endpoint identity, resolving the legacy SocketCAN name exactly as open() does. */
+    public static boolean isSameEndpoint(String first, String second) {
+        if (first == null || second == null) {
+            return false;
+        }
+        return first.equals(second) || (LinkManager.isSocketCan(first) && LinkManager.isSocketCan(second)
+            && socketDevice(first).equals(socketDevice(second)));
     }
 
     static String socketDevice(String port) {

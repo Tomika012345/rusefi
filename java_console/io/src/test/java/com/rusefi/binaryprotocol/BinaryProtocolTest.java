@@ -113,6 +113,96 @@ public class BinaryProtocolTest {
     }
 
     @Test
+    public void invalidPageReadIsNotRetried() {
+        try (TestStream stream = new TestStream()) {
+            BinaryProtocol protocol = createProtocol(stream);
+            doReturn(new byte[]{(byte) Integration.TS_RESPONSE_OUT_OF_RANGE})
+                .when(protocol).executeCommand(eq(Integration.TS_READ_COMMAND), any(byte[].class), anyString());
+            assertNull(protocol.readFromPage(LUA_PAGE, 0, 1));
+            verify(protocol).executeCommand(eq(Integration.TS_READ_COMMAND), any(byte[].class), anyString());
+        }
+    }
+
+    @Test
+    public void persistentBusyStopsAtIoTimeout() {
+        try (TestStream stream = new TestStream()) {
+            java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong();
+            BinaryProtocol protocol = spy(new BinaryProtocol(new LinkManager(), stream, null, clock::get));
+            doReturn(TARGET_BLOCKING_FACTOR).when(protocol).getBlockingFactor();
+            doReturn(false).when(protocol).isSinglePageController();
+            doAnswer(invocation -> {
+                clock.addAndGet(Timeouts.BINARY_IO_TIMEOUT);
+                return new byte[]{(byte) Integration.TS_RESPONSE_OVERRUN};
+            }).when(protocol).executeCommand(eq(Integration.TS_READ_COMMAND), any(byte[].class), anyString());
+            assertNull(protocol.readFromPage(LUA_PAGE, 0, 1));
+            verify(protocol).executeCommand(eq(Integration.TS_READ_COMMAND), any(byte[].class), anyString());
+        }
+    }
+
+    @Test
+    public void busyDuringLuaReadRetriesOnlyTheRejectedChunk() {
+        try (TestStream stream = new TestStream()) {
+            BinaryProtocol protocol = createProtocol(stream);
+            List<Integer> offsets = new ArrayList<>();
+            doAnswer(invocation -> {
+                byte[] request = invocation.getArgument(1);
+                int offset = unsignedShort(request, 2);
+                offsets.add(offset);
+                if (offsets.size() == 2) {
+                    return new byte[]{(byte) Integration.TS_RESPONSE_OVERRUN};
+                }
+                byte[] reply = new byte[unsignedShort(request, 4) + 1];
+                reply[1] = (byte) offsets.size();
+                return reply;
+            }).when(protocol).executeCommand(eq(Integration.TS_READ_COMMAND), any(byte[].class), anyString());
+
+            byte[] page = protocol.readFromPage(LUA_PAGE, 0, TARGET_BLOCKING_FACTOR + 1);
+            assertEquals(List.of(0, TARGET_BLOCKING_FACTOR, TARGET_BLOCKING_FACTOR), offsets);
+            assertEquals(1, page[0]);
+            assertEquals(3, page[TARGET_BLOCKING_FACTOR]);
+        }
+    }
+
+    @Test
+    public void luaResetRetriesBusyButDoesNotReplayAnUnacknowledgedCommand() {
+        try (TestStream stream = new TestStream()) {
+            BinaryProtocol protocol = createProtocol(stream);
+            byte[] reset = Integration.CMD_LUA_RESET.getBytes(StandardCharsets.US_ASCII);
+            doReturn(new byte[]{(byte) Integration.TS_RESPONSE_OVERRUN}, new byte[]{0}, null)
+                .when(protocol).executeCommand(eq(Integration.TS_EXECUTE), eq(reset), anyString());
+
+            assertTrue(protocol.executeTextCommandOnLinkThread(Integration.CMD_LUA_RESET));
+            assertFalse(protocol.executeTextCommandOnLinkThread(Integration.CMD_LUA_RESET));
+            verify(protocol, times(3)).executeCommand(eq(Integration.TS_EXECUTE), eq(reset), anyString());
+        }
+    }
+
+    @Test
+    public void luaResetPersistentBusyStopsAtIoTimeout() {
+        try (TestStream stream = new TestStream()) {
+            java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong();
+            BinaryProtocol protocol = spy(new BinaryProtocol(new LinkManager(), stream, null, clock::get));
+            doAnswer(invocation -> {
+                clock.addAndGet(Timeouts.BINARY_IO_TIMEOUT);
+                return new byte[]{(byte) Integration.TS_RESPONSE_OVERRUN};
+            }).when(protocol).executeCommand(eq(Integration.TS_EXECUTE), any(byte[].class), anyString());
+            assertFalse(protocol.executeTextCommandOnLinkThread(Integration.CMD_LUA_RESET));
+            verify(protocol).executeCommand(eq(Integration.TS_EXECUTE), any(byte[].class), anyString());
+        }
+    }
+
+    @Test
+    public void luaResetInvalidReplyIsNotRetried() {
+        try (TestStream stream = new TestStream()) {
+            BinaryProtocol protocol = createProtocol(stream);
+            doReturn(new byte[]{(byte) Integration.TS_RESPONSE_OUT_OF_RANGE})
+                    .when(protocol).executeCommand(eq(Integration.TS_EXECUTE), any(byte[].class), anyString());
+            assertFalse(protocol.executeTextCommandOnLinkThread(Integration.CMD_LUA_RESET));
+            verify(protocol).executeCommand(eq(Integration.TS_EXECUTE), any(byte[].class), anyString());
+        }
+    }
+
+    @Test
     public void test() {
         byte[] packet = BinaryProtocol.smartPacketPrefix2(0, 2000, 1000, false, java.nio.ByteOrder.LITTLE_ENDIAN);
         byte[] fullRequest = BinaryProtocol.getFullRequest((byte) Integration.TS_READ_COMMAND, packet);
@@ -450,6 +540,41 @@ public class BinaryProtocolTest {
                 "A secondary burn must leave the pending main-page burn intact");
         } finally {
             stream.close();
+        }
+    }
+
+    @Test
+    public void burnWaitsForPersistenceCompletion() {
+        try (TestStream stream = new TestStream()) {
+            BinaryProtocol protocol = createProtocol(stream);
+            IniFileModel ini = mock(IniFileModel.class);
+            IniFileMetaInfo meta = mock(IniFileMetaInfo.class);
+            doReturn(meta).when(ini).getMetaInfo();
+            doReturn(1).when(meta).getnPages();
+            doReturn(4).when(meta).getPageSize(0);
+            protocol.setIniFileForUnitTest(ini);
+            protocol.setConfigurationImage(new com.opensr5.ConfigurationImage(4, ByteOrder.LITTLE_ENDIAN));
+            List<Character> commands = new ArrayList<>();
+            long[] request = {0};
+            int[] polls = {0};
+            doAnswer(invocation -> {
+                char command = invocation.getArgument(0);
+                commands.add(command);
+                ByteBuffer payload = ByteBuffer.wrap(invocation.getArgument(1)).order(ByteOrder.BIG_ENDIAN);
+                if (command == TrackedSaveClient.BEGIN) {
+                    request[0] = payload.getLong(8);
+                } else if (request[0] != 0) {
+                    polls[0]++;
+                }
+                return TrackedSaveClientTest.reply(123, request[0], request[0] == 0 ? 0 : 1, 0,
+                    TrackedSaveClient.crc(new byte[4]), request[0] == 0 ? 0
+                        : polls[0] < 2 ? TrackedSaveClient.QUEUED : TrackedSaveClient.SAVED, 0, false);
+            }).when(protocol).executeCommand(anyChar(), any(), anyString());
+
+            assertTrue(protocol.burnPage(0));
+            assertEquals(java.util.Arrays.asList(TrackedSaveClient.STATUS, TrackedSaveClient.BEGIN,
+                TrackedSaveClient.STATUS, TrackedSaveClient.STATUS), commands);
+            assertEquals(2, polls[0], "An acceptance ACK must not be reported as persistence completion");
         }
     }
 
@@ -1133,6 +1258,31 @@ public class BinaryProtocolTest {
     }
 
     @Test
+    public void lostScatterReplyDoesNotTriggerAnImmediateRangeRead() {
+        // A missing reply leaves the ECU's scatter capability unchanged.
+        try (ScatterHarness harness = new ScatterHarness(mock(PCanIoStream.class), "live", false)) {
+            doReturn(null, new byte[]{0, 42}).when(harness.protocol)
+                .executeCommand(eq(Integration.TS_GET_SCATTERED_GET_COMMAND), anyString());
+            assertFalse(harness.poll());
+            assertTrue(harness.poll());
+            assertEquals(0, harness.rangeReads);
+            assertEquals(1, harness.tableWrites);
+        }
+    }
+
+    @Test
+    public void lostScatterTableAckRetriesInstallationOnNextPoll() {
+        try (ScatterHarness harness = new ScatterHarness(mock(PCanIoStream.class), "live", false)) {
+            doReturn(null, new byte[]{0}).when(harness.protocol)
+                .executeCommand(eq(Integration.TS_CHUNK_WRITE_COMMAND), any(byte[].class), anyString());
+            assertFalse(harness.poll());
+            assertTrue(harness.poll());
+            assertEquals(0, harness.rangeReads);
+            assertEquals(1, harness.scatterReads);
+        }
+    }
+
+    @Test
     public void freshScatterBit31UsesIniByteOrder() {
         EnumIniField freshScatter = new EnumIniField("supportsFreshScatter", 0, FieldType.INT,
             new EnumIniField.EnumKeyValueMap(Collections.emptyMap()), 31, 0);
@@ -1274,6 +1424,7 @@ public class BinaryProtocolTest {
         private final List<byte[]> capabilityReplies = new ArrayList<>();
         private int tableWrites;
         private int scatterReads;
+        private int rangeReads;
         private int capabilityReadCount;
 
         private ScatterHarness(IoStream stream, String iniSignature, boolean forceScatterGuard) {
@@ -1331,6 +1482,7 @@ public class BinaryProtocolTest {
                         ? new byte[]{0, (byte) 0x80, 0, 0, 0}
                         : capabilityReplies.remove(0);
                 }
+                rangeReads++;
                 byte[] response = new byte[size + 1];
                 response[0] = 0;
                 java.util.Arrays.fill(response, 1, response.length, (byte) 42);
