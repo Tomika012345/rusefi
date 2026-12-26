@@ -184,6 +184,62 @@ public final class VeAutotunePane extends JPanel {
 
     // ------------------------------------------------------------------ layout
 
+    private JToggleButton chartToggle, coverageToggle;
+    /** Static: the side panel, built in a field initialiser, needs it before the instance fields below */
+    private static final java.util.prefs.Preferences viewPrefs =
+        java.util.prefs.Preferences.userNodeForPackage(VeAutotunePane.class).node("veAutotune");
+
+    /**
+     * A flat "▾ title" button that shows or hides content; its state is kept in the page's preferences.
+     */
+    private JToggleButton collapser(String title, JComponent content, String prefKey) {
+        JToggleButton b = new JToggleButton();
+        b.setBorderPainted(false);
+        b.setContentAreaFilled(false);
+        b.setFocusPainted(false);
+        b.setHorizontalAlignment(SwingConstants.LEADING);
+        b.setMargin(new Insets(0, 2, 0, 2));
+        b.setFont(b.getFont().deriveFont(Font.BOLD));
+        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        b.setAlignmentX(LEFT_ALIGNMENT);
+        Runnable apply = () -> {
+            b.setText((b.isSelected() ? "▾ " : "▸ ") + title);
+            b.setToolTipText((b.isSelected() ? "Hide the " : "Show the ") + title.toLowerCase(Locale.ROOT));
+            content.setVisible(b.isSelected());
+            revalidate();
+            repaint();
+        };
+        b.setSelected(viewPrefs.getBoolean(prefKey, true));
+        b.addActionListener(e -> {
+            viewPrefs.putBoolean(prefKey, b.isSelected());
+            apply.run();
+        });
+        apply.run();
+        return b;
+    }
+
+    JToggleButton chartToggleForTests() {
+        return chartToggle;
+    }
+
+    JToggleButton coverageToggleForTests() {
+        return coverageToggle;
+    }
+
+    boolean chartShownForTests() {
+        return chart.isVisible();
+    }
+
+    boolean coverageShownForTests() {
+        return coverageContent.isVisible();
+    }
+
+    /** The risk lines under coverage, and the "+N more" / "Show less" button last when there is one. */
+    java.util.List<Component> riskItemsForTests() {
+        side.refresh();
+        return Arrays.asList(side.risks.getComponents());
+    }
+
     private JPanel buildLiveTab() {
         // two rows of equal cells: every button and box the same size, the same gaps
         JPanel bars = new JPanel(new GridLayout(2, 6, 6, 6));
@@ -246,6 +302,9 @@ public final class VeAutotunePane extends JPanel {
         // the chart as wide as the table under it; the condition lights head the right-hand column
         chart.setPreferredSize(new Dimension(600, 130));
         JPanel upper = new JPanel(new BorderLayout());
+        // a show / hide button above the graph, remembered between sessions
+        chartToggle = collapser("Mixture graph", chart, "showChart");
+        upper.add(chartToggle, BorderLayout.NORTH);
         upper.add(chart);
 
         JPanel centre = new JPanel(new BorderLayout(0, 6));
@@ -1849,6 +1908,8 @@ public final class VeAutotunePane extends JPanel {
 
     // ------------------------------------------------------------------ side panel
 
+    private JComponent coverageContent;
+
     private final class SidePanel extends JPanel {
         final CoverageBar bar = new CoverageBar();
         final JLabel coverage = new JLabel();
@@ -1857,19 +1918,37 @@ public final class VeAutotunePane extends JPanel {
         final JPanel hints = new JPanel(new GridLayout(0, 1));
         private JPanel hintsBox;
         private String lastKey = "";
+        /** All risks listed, or the two main ones and "+N more" */
+        private boolean risksExpanded;
 
         SidePanel() {
             setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
             JPanel cond = box("What stops learning");
             cond.add(lights);
             add(cond);
-            // coverage and the cell counts in one area; Autofill… is in the Table menu
-            JPanel cov = box("Tuning coverage");
-            cov.add(bar);
-            cov.add(coverage);
-            cov.add(risks);
-            cov.add(Box.createVerticalStrut(6));
-            cov.add(legend);
+            // coverage and the cell counts in one area, with a show / hide button for its title
+            JPanel cov = box("");
+            JPanel content = new JPanel() {
+                @Override
+                public Component add(Component c) {
+                    if (c instanceof JComponent) {
+                        ((JComponent) c).setAlignmentX(LEFT_ALIGNMENT);
+                    }
+                    return super.add(c);
+                }
+            };
+            content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+            content.setAlignmentX(LEFT_ALIGNMENT);
+            content.setBorder(BorderFactory.createEmptyBorder(2, 6, 4, 6));
+            content.add(bar);
+            content.add(coverage);
+            content.add(risks);
+            content.add(Box.createVerticalStrut(6));
+            content.add(legend);
+            coverageContent = content;
+            coverageToggle = collapser("Tuning coverage", content, "showCoverage");
+            cov.add(coverageToggle);
+            cov.add(content);
             add(cov);
             hintsBox = box("Hints");
             hintsBox.add(hints);
@@ -1911,30 +1990,38 @@ public final class VeAutotunePane extends JPanel {
                 cov.tunedCellShare * 100, cov.tunedTimeShare * 100,
                 acc == null ? "" : String.format(Locale.ROOT, " · autofill ± %.1f %%", acc)));
             coverage.setToolTipText("Share of cells tuned, and of the time you drove in tuned cells");
-            String key = cov.risks.size() + "|" + cov.counts + "|" + session.hints().hints() + "|" + selection().size();
+            String key = cov.risks.size() + "|" + cov.counts + "|" + session.hints().hints() + "|" + selection().size()
+                + "|" + risksExpanded;
             if (!key.equals(lastKey)) {
                 lastKey = key;
                 risks.removeAll();
-                // the two most important risks; the rest behind "+N more"
+                // the two most important risks; a click on "+N more" lists the rest, "Show less" folds them again
                 Font small = getFont().deriveFont(getFont().getSize2D() - 1f);
-                StringBuilder rest = new StringBuilder("<html>");
                 for (int i = 0; i < cov.risks.size(); i++) {
                     Coverage.Risk r = cov.risks.get(i);
-                    if (i < 2) {
-                        JLabel l = new JLabel("● " + r.text);
+                    if (i < 2 || risksExpanded) {
+                        JLabel l = new JLabel("<html>● " + r.text + "</html>");
                         l.setFont(small);
                         l.setToolTipText(r.text);
                         l.setForeground(r.level == Coverage.Level.RED ? new Color(0xc62828) : r.level == Coverage.Level.AMBER ? new Color(0xef6c00) : AutotunePalette.muted()); // [tag:fixed_color] status/data colour with the same meaning in every theme
                         risks.add(l);
-                    } else {
-                        rest.append(r.text).append("<br>");
                     }
                 }
                 if (cov.risks.size() > 2) {
-                    JLabel more = new JLabel("+" + (cov.risks.size() - 2) + " more");
+                    JButton more = new JButton(risksExpanded ? "▴ Show less" : "▸ +" + (cov.risks.size() - 2) + " more");
                     more.setFont(small);
-                    more.setForeground(AutotunePalette.muted());
-                    more.setToolTipText(rest.append("</html>").toString());
+                    more.setBorderPainted(false);
+                    more.setContentAreaFilled(false);
+                    more.setFocusPainted(false);
+                    more.setMargin(new Insets(0, 0, 0, 0));
+                    more.setHorizontalAlignment(SwingConstants.LEADING);
+                    more.setForeground(CalibrationColorPalette.selection());
+                    more.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                    more.setToolTipText(risksExpanded ? "List only the two main risks" : "List every risk");
+                    more.addActionListener(e -> {
+                        risksExpanded = !risksExpanded;
+                        refresh();
+                    });
                     risks.add(more);
                 }
                 legend.removeAll();

@@ -85,6 +85,17 @@ public class VeAutotuneDemoScreenshot {
             new com.rusefi.ui.widgets.tune.autotune.Autofill.Options(), true, 120));
         Thread.sleep(2500);
         shot(frame[0], new File(out, "autotune_autoupdate.png"));
+        // every coverage risk listed, then the graph hidden
+        SwingUtilities.invokeAndWait(() -> {
+            java.util.List<Component> items = pane[0].riskItemsForTests();
+            ((AbstractButton) items.get(items.size() - 1)).doClick();
+        });
+        Thread.sleep(400);
+        shot(frame[0], new File(out, "autotune_risks.png"));
+        SwingUtilities.invokeAndWait(() -> pane[0].chartToggleForTests().doClick());
+        Thread.sleep(400);
+        shot(frame[0], new File(out, "autotune_graph_hidden.png"));
+        SwingUtilities.invokeAndWait(() -> pane[0].chartToggleForTests().doClick());
         System.exit(0);
     }
 

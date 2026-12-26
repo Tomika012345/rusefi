@@ -311,6 +311,51 @@ class VeAutotunePageTest {
     }
 
     @Test
+    void graphAndCoverageHideAndAllRisksOpen() throws Throwable {
+        SwingUtilities.invokeAndWait(() -> {
+            UIContext context = new UIContext();
+            context.setOfflineMode(true);
+            VeAutotunePane pane = new VeAutotunePane(context);
+            button(pane, "Simulator").doClick();
+            try {
+                // start from shown, whatever an earlier run left in the preferences
+                if (!pane.chartToggleForTests().isSelected()) {
+                    pane.chartToggleForTests().doClick();
+                }
+                if (!pane.coverageToggleForTests().isSelected()) {
+                    pane.coverageToggleForTests().doClick();
+                }
+                assertTrue(pane.chartShownForTests());
+                assertEquals("▾ Mixture graph", pane.chartToggleForTests().getText());
+                pane.chartToggleForTests().doClick();
+                assertFalse(pane.chartShownForTests());
+                assertEquals("▸ Mixture graph", pane.chartToggleForTests().getText());
+                pane.coverageToggleForTests().doClick();
+                assertFalse(pane.coverageShownForTests());
+                pane.chartToggleForTests().doClick();
+                pane.coverageToggleForTests().doClick();
+                assertTrue(pane.chartShownForTests());
+                assertTrue(pane.coverageShownForTests());
+
+                // a fresh simulator table has more than two risks: "+N more" opens them all
+                java.util.List<Component> items = pane.riskItemsForTests();
+                AbstractButton more = (AbstractButton) items.get(items.size() - 1);
+                assertTrue(more.getText().contains("more"), more.getText());
+                int hidden = Integer.parseInt(more.getText().replaceAll("[^0-9]", ""));
+                more.doClick();
+                items = pane.riskItemsForTests();
+                assertEquals(2 + hidden + 1, items.size(), "every risk and the Show less button");
+                AbstractButton less = (AbstractButton) items.get(items.size() - 1);
+                assertTrue(less.getText().contains("Show less"));
+                less.doClick();
+                assertEquals(3, pane.riskItemsForTests().size());
+            } finally {
+                button(pane, "Simulator").doClick();
+            }
+        });
+    }
+
+    @Test
     void simulatorRunsOnTheTableEditor() throws Throwable {
         SwingUtilities.invokeAndWait(() -> {
             UIContext context = new UIContext();

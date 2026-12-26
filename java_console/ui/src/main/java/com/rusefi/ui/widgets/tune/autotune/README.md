@@ -28,10 +28,10 @@ Nothing is burned to flash unless you press **Burn to flash…**.
 * **The page**: two rows of equal buttons: Start / Pause, Progress and Change (show or hide the cell pie and bar), Table ▾ (reload,
   backup, backups folder, test write, table info), Revert VE, Burn to flash…, Simulator; Preset and the window
   buttons (Autofill…, Filters…, Tuning settings…, Lambda delay…, Log…). The autotuner's status (● LEARNING, why learning is off, alarms) is framed text in the top-right
-  corner. Below: a 12 s mixture chart as wide as the table, with a translucent area per reason learning was off
+  corner. Below: a 12 s mixture chart as wide as the table (the "▾ Mixture graph" button above it hides or shows it; both show / hide states are remembered), with a translucent area per reason learning was off
   and, in its top-right corner, mixture vs target (λ or AFR as the tune's `useLambdaOnInterface` says) and the VE error; the VE table,
   whose toolbar adds Lock, Unlock and Lock tuned to the editor's own tools (Δ, interpolate, smooth, rebin); a
-  right-hand column with "What stops learning" (only the reason holding learning back, large on a band in its colour: the blocking formulas by name for the filter list, "· hold-off" while one runs, other active conditions smaller below; "● Learning" when nothing does), then coverage (one summary line, the two main risks,
+  right-hand column with "What stops learning" (only the reason holding learning back, large on a band in its colour: the blocking formulas by name for the filter list, "· hold-off" while one runs, other active conditions smaller below; "● Learning" when nothing does), then coverage (with a ▾ / ▸ show / hide button for its title; one summary line, the two main risks and a "+N more" button that lists every risk, "Show less" folds them,
   the groups that have cells) and hints when there are any. The
   target table is its own Tuning page.
 * **Filters…**: two parts.
