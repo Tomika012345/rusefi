@@ -52,8 +52,18 @@ public final class AutotuneSettings {
     public Averaging averaging = Averaging.TRIMMED;
     /** 0..1, scales the per-cell gain */
     public double strength = 0.5;
-    /** Weighted samples a cell needs before it is fully trusted */
+    /** Weighted samples before corrections run at full gain (confidence comes from weighted hits) */
     public double samplesForFullConfidence = 20;
+    /** Accuracy-weighted hits a cell needs before it counts as fully confident [tag:weighted_hits] */
+    public double hitsForFullConfidence = 80;
+    /** Samples count fully as hits only when close to target; far-off samples add little */
+    public boolean accuracyWeighting = true;
+    /** Error % up to which a sample is a full hit */
+    public double hitFullErrorPercent = 3;
+    /** Error % from which a sample adds only the smallest hit */
+    public double hitMinErrorPercent = 12;
+    /** Hit a sample adds at or beyond hitMinErrorPercent, 0..1 */
+    public double hitMinWeight = 0.1;
     /** Smallest blended credit a cell accepts */
     public double minCredit = 0.05;
     /** Seconds between two changes of the same cell */

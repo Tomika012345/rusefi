@@ -42,7 +42,12 @@ final class SettingsTabs {
                 .choice("Correction", "correction", "Gradual: small steps that grow with confidence. Absolute: jump to the measured value once half confident.")
                 .choice("Averaging", "averaging", "How a cell's recent samples are combined")
                 .number("Strength", "strength", 0, 1, 0.05, "Scales every correction")
-                .number("Samples for full confidence", "samplesForFullConfidence", 2, 500, 1, null)
+                .number("Samples for full correction", "samplesForFullConfidence", 2, 500, 1, "Corrections grow to full strength over this many weighted samples")
+                .number("Hits for full confidence", "hitsForFullConfidence", 2, 2000, 5, "Weighted hits a cell needs before it can count as tuned")
+                .check("Weight hits by accuracy", "accuracyWeighting", "Samples close to target count fully, far-off samples count little")
+                .number("Full hit up to error %", "hitFullErrorPercent", 0.2, 20, 0.1, null)
+                .number("Smallest hit from error %", "hitMinErrorPercent", 0.5, 50, 0.5, null)
+                .number("Smallest hit", "hitMinWeight", 0, 1, 0.05, "What a far-off sample still adds, 0..1")
                 .number("Seconds between changes of a cell", "cellUpdateInterval", 0.1, 10, 0.1, null)
                 .check("Steadiness weighting", "steadinessWeighting", "Samples taken while RPM or load move count less");
             form.section("Authority")
@@ -160,6 +165,7 @@ final class SettingsTabs {
             t.correction = AutotuneSettings.Correction.ABSOLUTE;
             t.strength = 1;
             t.samplesForFullConfidence = 1;
+            t.hitsForFullConfidence = 1;
             t.cellUpdateInterval = 0;
             t.autoLock = false;
             t.crediting = AutotuneSettings.Crediting.NEAREST;

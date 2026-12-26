@@ -305,8 +305,10 @@ public final class VeGridView extends JComponent {
         sb.append("Status: ").append(s.label);
         double avg = l.averageFactor(r, c);
         if (Double.isFinite(avg)) {
-            sb.append(String.format(Locale.ROOT, "<br>Remaining error %+.1f %% · confidence %.0f %% · %d samples",
-                (avg - 1) * 100, l.confidence(r, c) * 100, l.sampleCount(r, c)));
+            sb.append(String.format(Locale.ROOT, "<br>Remaining error %+.1f %% · confidence %.0f %%",
+                (avg - 1) * 100, l.confidence(r, c) * 100));
+            sb.append(String.format(Locale.ROOT, "<br>Hits %.0f of %.0f · samples %.0f",
+                l.hitSum(r, c), l.hitsForFullConfidence(), l.weightSum(r, c)));
         }
         if (l.authority(r, c) != 1) {
             sb.append(String.format(Locale.ROOT, "<br>Authority %.0f %%", l.authority(r, c) * 100));

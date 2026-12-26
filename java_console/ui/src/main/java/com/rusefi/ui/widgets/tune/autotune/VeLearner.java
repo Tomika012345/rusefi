@@ -41,6 +41,8 @@ public final class VeLearner {
         int head;
         int size;
         double weightSum;
+        /** accuracy-weighted hits: confidence, status and the progress pie [tag:weighted_hits] */
+        double hitSum;
         /** samples within a quarter cell of the centre, where the neighbours barely affect the ECU's VE */
         double centreSum;
         double centreWeight;
@@ -63,13 +65,15 @@ public final class VeLearner {
          * @param w      credit × steadiness, weights the average
          * @param credit share of this cell in the ECU's interpolated VE at the sample; confidence grows
          *               with credit², since a sample far from the cell says little about the cell itself
+         * @param hit    0..1, how much the sample counts as a hit: near 1 when it was close to target
          */
-        void add(double f, double w, double credit) {
+        void add(double f, double w, double credit, double hit) {
             factor[head] = f;
             weight[head] = w;
             head = (head + 1) % RESERVOIR;
             size = Math.min(size + 1, RESERVOIR);
             weightSum += w * credit;
+            hitSum += w * credit * hit;
         }
 
         void rescale(double ratio) {
@@ -92,6 +96,7 @@ public final class VeLearner {
         void clearStats() {
             head = size = 0;
             weightSum = 0;
+            hitSum = 0;
             centreSum = centreWeight = 0;
             atLimit = false;
             visitSum = 0;
@@ -312,13 +317,14 @@ public final class VeLearner {
             }
         }
         boolean changed = false;
+        double hit = hitWeight(factor);
         for (double[] cr : credits(px, py)) {
             int r = (int) cr[0], c = (int) cr[1];
             Cell cell = cells[r][c];
             if (cell.locked || cell.autoLocked) {
                 continue;
             }
-            cell.add(factor, cr[2] * weight, cr[2]);
+            cell.add(factor, cr[2] * weight, cr[2], hit);
             version++;
             if (time - cell.lastUpdate >= st.cellUpdateInterval) {
                 changed |= update(r, c, time);
@@ -375,7 +381,8 @@ public final class VeLearner {
     private boolean update(int r, int c, double time) {
         Cell cell = cells[r][c];
         double avg = cell.average(st.averaging);
-        double conf = confidence(r, c);
+        // corrections go by the plain amount of evidence, so a cell far off target still corrects quickly
+        double conf = evidence(r, c);
         if (!Double.isFinite(avg) || conf < 0.2) {
             return false;
         }
@@ -443,7 +450,7 @@ public final class VeLearner {
                 }
                 double k = falloff(d) * st.spread;
                 if (st.confidenceWeighted) {
-                    k *= 1 - confidence(r, c);
+                    k *= 1 - evidence(r, c);
                 }
                 if (k <= 0.001) {
                     continue;
@@ -518,7 +525,7 @@ public final class VeLearner {
                     continue;
                 }
                 Cell n = cells[rr][cc];
-                if (n.locked || n.autoLocked || confidence(rr, cc) >= 0.5) {
+                if (n.locked || n.autoLocked || evidence(rr, cc) >= 0.5) {
                     p = keepWithin(p, current, value[rr][cc] * (1 - L), value[rr][cc] * (1 + L));
                 }
             }
@@ -626,8 +633,46 @@ public final class VeLearner {
         return limit;
     }
 
+    /**
+     * Accuracy-weighted hits relative to {@link AutotuneSettings#hitsForFullConfidence}: a sample close to target
+     * counts fully, one far off counts little. Drives status, auto-lock and the pie; corrections and smoothing
+     * protection go by {@link #evidence}.
+     */
     public double confidence(int r, int c) {
+        return Math.min(1, cells[r][c].hitSum / Math.max(1e-6, st.hitsForFullConfidence));
+    }
+
+    /** Plain amount of evidence relative to {@link AutotuneSettings#samplesForFullConfidence}; gates corrections. */
+    public double evidence(int r, int c) {
         return Math.min(1, cells[r][c].weightSum / Math.max(1e-6, st.samplesForFullConfidence));
+    }
+
+    public double hitsForFullConfidence() {
+        return st.hitsForFullConfidence;
+    }
+
+    public double hitSum(int r, int c) {
+        return cells[r][c].hitSum;
+    }
+
+    /**
+     * How much one sample counts as a hit [tag:weighted_hits]: 1 up to {@code hitFullErrorPercent} of error,
+     * falling linearly to {@code hitMinWeight} at {@code hitMinErrorPercent} and beyond.
+     */
+    double hitWeight(double factor) {
+        if (!st.accuracyWeighting) {
+            return 1;
+        }
+        double err = Math.abs(factor - 1) * 100;
+        double full = st.hitFullErrorPercent;
+        double low = Math.max(full + 0.01, st.hitMinErrorPercent);
+        if (err <= full) {
+            return 1;
+        }
+        if (err >= low) {
+            return st.hitMinWeight;
+        }
+        return 1 - (1 - st.hitMinWeight) * (err - full) / (low - full);
     }
 
     /** Remaining average error of the cell as a factor (1 = on target), NaN without data. */
@@ -831,7 +876,7 @@ public final class VeLearner {
                     w += k;
                 }
             }
-            double a = amount * (st.confidenceWeighted ? 1 - 0.7 * confidence(r, c) : 1);
+            double a = amount * (st.confidenceWeighted ? 1 - 0.7 * evidence(r, c) : 1);
             out.put(rc, value[r][c] * (1 - a) + (s / w) * a);
         }
         return out;
@@ -842,7 +887,7 @@ public final class VeLearner {
         List<int[]> all = new ArrayList<>();
         for (int r = 0; r < rows; r++) {
             for (int c = 0; c < cols; c++) {
-                if (confidence(r, c) < 1) {
+                if (evidence(r, c) < 1) {
                     all.add(new int[]{r, c});
                 }
             }
@@ -916,7 +961,7 @@ public final class VeLearner {
                 double avg = cell.average(AutotuneSettings.Averaging.MEAN);
                 s[r][c] = new double[]{cell.weightSum, Double.isFinite(avg) ? avg : 1,
                     cell.locked ? 1 : 0, cell.autoLocked ? 1 : 0, cell.authority, cell.allowed ? 1 : 0,
-                    cell.estimated ? 1 : 0, original[r][c], value[r][c]};
+                    cell.estimated ? 1 : 0, original[r][c], value[r][c], cell.hitSum};
             }
         }
         return s;
@@ -937,7 +982,9 @@ public final class VeLearner {
                 cell.clearStats();
                 if (v[0] > 0) {
                     // one summary sample carries the saved weight
-                    cell.add(v[1], v[0], 1);
+                    // sessions saved before weighted hits carry no hit sum: count their samples as hits
+                    double hits = v.length >= 10 ? v[9] : v[0];
+                    cell.add(v[1], v[0], 1, Math.min(1, hits / v[0]));
                 }
                 cell.locked = v[2] > 0;
                 cell.autoLocked = v[3] > 0;

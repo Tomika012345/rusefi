@@ -9,7 +9,7 @@ The VE and target tables are Tuning's own table editor: select one or many cells
 Interpolate and Smooth exactly as on the VE page; hand edits are undone with Tuning's undo, and the autotuner takes
 them over as its new values. Right-click cells to lock or unlock them (the autotuner never changes a locked cell,
 you still can), set their authority or allowed area, or revert them. Each cell shows a tune-count pie on the
-left (empty ring: no data, amber share: samples collected so far, green: tuned; a padlock instead on locked
+left (empty ring: no data, amber share: weighted hits so far, green: tuned; a padlock instead on locked
 cells) and a change bar on the right (up: VE raised, down: lowered since the session start; square-root scale,
 full height and a red cap at the cell's change limit), both only where they fit beside the value; the Progress and Change toggles hide them. Cells keep the editor's VE
 colours. Pointing at a group in the cell counts (no data, learning, tuned, locked, drifting…) frames its cells
@@ -56,6 +56,13 @@ credited to the cells around that point. The correction factor is `measured λ /
 samples are rescaled whenever its VE changes, so they always describe the error that remains. A cell only counts
 as tuned once samples from near its centre agree. Samples blended from further away partly measure the neighbouring
 cells.
+
+Two counts are kept per cell. Plain samples (credit² × steadiness) gate the corrections, which grow to full
+strength over "Samples for full correction" (20), so a cell far off target still corrects quickly. Weighted hits
+decide confidence, status, auto-lock and the pie: a sample within "Full hit up to error %" (3 %) of target counts
+fully, the hit falls linearly to "Smallest hit" (0.1) at "Smallest hit from error %" (12 %), and a cell needs
+"Hits for full confidence" (80) [tag:weighted_hits]. Smoothing protection goes by the plain samples. The cell
+tooltip shows both counts.
 
 Safety: limits on the step size, the total change and the direction, and limits per region; locked cells never
 change; auto-lock; drift watch (3 visits in a row more than 4 % off in the same direction); a lean alarm that forces

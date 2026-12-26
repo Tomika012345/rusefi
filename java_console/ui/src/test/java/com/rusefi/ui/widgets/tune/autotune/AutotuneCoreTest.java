@@ -68,7 +68,10 @@ class AutotuneCoreTest {
         double worst = 0;
         for (int r = 0; r < LOAD.length - 1; r++) {
             for (int c = 0; c < RPM.length; c++) {
-                if (rig.learner.confidence(r, c) >= 0.6) {
+                // what the user sees as done must be right; weighted hits keep cells whose error the
+                // neighbours hide in the interpolation from getting there [tag:weighted_hits]
+                VeLearner.Status s = rig.learner.status(r, c);
+                if (s == VeLearner.Status.TUNED || s == VeLearner.Status.AUTO_LOCKED) {
                     worst = Math.max(worst, Math.abs(rig.errorAt(r, c)));
                     checked++;
                 }
@@ -77,7 +80,7 @@ class AutotuneCoreTest {
         StringBuilder map = new StringBuilder();
         for (int r = LOAD.length - 1; r >= 0; r--) {
             for (int c = 0; c < RPM.length; c++) {
-                map.append(String.format(java.util.Locale.ROOT, "%6.1f%s", rig.errorAt(r, c) * 100, rig.learner.confidence(r, c) >= 0.6 ? "*" : " "));
+                map.append(String.format(java.util.Locale.ROOT, "%6.1f%s", rig.errorAt(r, c) * 100, isDone(rig.learner.status(r, c)) ? "*" : " "));
             }
             map.append('\n');
         }
@@ -88,6 +91,10 @@ class AutotuneCoreTest {
         for (int c = 0; c < RPM.length; c++) {
             assertTrue(Math.abs(rig.learner.value(LOAD.length - 1, c) / 60 - 1) <= 0.5 + 1e-9);
         }
+    }
+
+    private static boolean isDone(VeLearner.Status s) {
+        return s == VeLearner.Status.TUNED || s == VeLearner.Status.AUTO_LOCKED;
     }
 
     @Test
@@ -102,6 +109,38 @@ class AutotuneCoreTest {
                 assertTrue(v <= 75 * 1.15 + 1e-9, "within +15 %");
             }
         }
+    }
+
+    @Test
+    void hitsCountFullyOnlyWhenCloseToTarget() {
+        AutotuneSettings st = AutotuneSettings.of(AutotuneSettings.Preset.REFINE);
+        st.crediting = AutotuneSettings.Crediting.NEAREST;
+        st.direction = AutotuneSettings.Direction.BOTH;
+        st.cellUpdateInterval = 1e9; // keep VE still: the samples' error stays what we feed
+        VeLearner l = new VeLearner(RPM, LOAD, Grids.filled(LOAD.length, RPM.length, 70), 0, 200, st);
+        assertEquals(1, l.hitWeight(1.02), 1e-9);
+        assertEquals(st.hitMinWeight, l.hitWeight(0.80), 1e-9);
+        double mid = l.hitWeight(1.075);
+        assertTrue(mid > st.hitMinWeight && mid < 1, "partial hit " + mid);
+
+        double t = 0;
+        for (int i = 0; i < 40; i++) {
+            l.learn(t += 0.05, 2, 2, 1.20, 1); // 20 % lean
+            l.learn(t += 0.05, 5, 5, 1.01, 1); // on target
+        }
+        assertEquals(l.weightSum(2, 2), l.weightSum(5, 5), 1e-9, "same evidence");
+        assertEquals(40 * st.hitMinWeight, l.hitSum(2, 2), 1e-6);
+        assertEquals(40, l.hitSum(5, 5), 1e-6);
+        assertTrue(l.confidence(2, 2) < 0.1, "far-off samples barely build confidence");
+        assertEquals(0.5, l.confidence(5, 5), 1e-6, "40 of 80 hits");
+        assertEquals(1, l.evidence(2, 2), 1e-9, "the lean cell still corrects at full gain");
+        assertNotEquals(VeLearner.Status.TUNED, l.status(5, 5), "needs the full hit count");
+
+        // a saved session keeps its hits
+        VeLearner back = new VeLearner(RPM, LOAD, Grids.filled(LOAD.length, RPM.length, 70), 0, 200, st);
+        back.importState(l.exportState());
+        assertEquals(l.hitSum(2, 2), back.hitSum(2, 2), 1e-6);
+        assertEquals(l.hitSum(5, 5), back.hitSum(5, 5), 1e-6);
     }
 
     @Test
