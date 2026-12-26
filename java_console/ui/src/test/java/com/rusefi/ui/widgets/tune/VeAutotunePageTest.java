@@ -55,6 +55,126 @@ class VeAutotunePageTest {
             ByteOrder.LITTLE_ENDIAN);
     }
 
+    /** Two cylinders on two banks, a VE table per bank: front (wideband 1) and rear (wideband 2). */
+    private static IniFileModel twinIni(int bank1, int bank2) throws Throwable {
+        String text = "signature = \"twin\"\n[Constants]\npage = 1\n"
+            + "rpmBins = array, U08, 0, [2], \"\", 50, 0, 0, 12000, 0\n"
+            + "loadBins = array, U08, 2, [2], \"\", 1, 0, 0, 255, 0\n"
+            + "ve = array, U08, 4, [2x2], \"\", 1, 0, 0, 200, 0\n"
+            + "ve2 = array, U08, 8, [2x2], \"\", 1, 0, 0, 200, 0\n"
+            + "lambda = array, U08, 12, [2x2], \"\", 0.01, 0, 0, 2, 2\n"
+            + "cylindersCount = scalar, U08, 16, \"\", 1, 0, 0, 12, 0\n"
+            + "cylinderBankSelect1 = scalar, U08, 17, \"\", 1, 0, 1, 2, 0\n"
+            + "cylinderBankSelect2 = scalar, U08, 18, \"\", 1, 0, 1, 2, 0\n"
+            + "[Menu]\nmenu = \"Fuel\"\n"
+            + "subMenu = veTbl, \"Front VE\"\n"
+            + "subMenu = ve2Tbl, \"Rear VE\"\n"
+            + "subMenu = lambdaTbl, \"Target\"\n"
+            + "[TableEditor]\n"
+            + "table = veTbl, map, \"Front VE Table\", 1\nxBins = rpmBins, rpm\nyBins = loadBins, load\nzBins = ve\n"
+            + "table = ve2Tbl, map2, \"Rear VE Table\", 1\nxBins = rpmBins, rpm\nyBins = loadBins, load\nzBins = ve2\n"
+            + table("lambda")
+            + "[VeAnalyze]\n"
+            + "veAnalyzeMap = veTbl, lambdaTbl, lam1, ego1, { 1 }\n"
+            + "veAnalyzeMap = ve2Tbl, lambdaTbl, lam2, ego2, { 1 }\n";
+        IniFileMetaInfo meta = mock(IniFileMetaInfo.class);
+        when(meta.getnPages()).thenReturn(1);
+        when(meta.getPageSize(0)).thenReturn(20);
+        when(meta.getSignature()).thenReturn("twin");
+        return IniFileReaderUtil.readIniFile(IniFileReaderUtil.read(
+            new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8))), "", meta);
+    }
+
+    private static ConfigurationImage twinImage(int bank1, int bank2) {
+        // rpm 500 1000, load 30 50, both VE tables 80, lambda 1.00, 2 cylinders on the given banks
+        return new ConfigurationImage(new byte[]{10, 20, 30, 50, 80, 80, 80, 80, 80, 80, 80, 80,
+            100, 100, 100, 100, 2, (byte) bank1, (byte) bank2, 0}, ByteOrder.LITTLE_ENDIAN);
+    }
+
+    @Test
+    void frontAndRearCylindersLearnEachFromItsOwnWideband() throws Throwable {
+        IniFileModel ini = twinIni(1, 2);
+        SwingUtilities.invokeAndWait(() -> {
+            UIContext context = new UIContext();
+            context.setOfflineMode(true);
+            context.setIniFileModelForOffline(ini);
+            context.fireConfigImageChanged(twinImage(1, 2));
+            VeAutotunePane pane = new VeAutotunePane(context);
+            pane.tick();
+            java.util.List<VeAutotunePane.Cylinder> cyl = pane.cylindersForTests();
+            assertEquals(2, cyl.size(), "front / rear mode");
+            assertEquals("Front", cyl.get(0).name);
+            assertEquals(1, cyl.get(0).bank);
+            assertEquals("veTbl", cyl.get(0).map.getTableName());
+            assertEquals("Rear", cyl.get(1).name);
+            assertEquals("ve2Tbl", cyl.get(1).map.getTableName());
+
+            double[] clock = {0};
+            pane.setClockForTests(() -> clock[0]);
+            // Rough-in corrects both ways (Safe start only adds fuel)
+            for (JComboBox<?> box : comboBoxes(pane)) {
+                if (box.getItemCount() > 0 && box.getItemAt(0) instanceof com.rusefi.ui.widgets.tune.autotune.AutotuneSettings.Preset) {
+                    box.setSelectedItem(com.rusefi.ui.widgets.tune.autotune.AutotuneSettings.Preset.ROUGH_IN);
+                }
+            }
+            pane.startTuningForTests();
+            // the front runs 10 % lean, the rear 10 % rich, steady at 750 rpm / 40 kPa
+            for (int i = 0; i < 400; i++) {
+                clock[0] += 0.05;
+                java.util.Map<String, Double> frame = new java.util.HashMap<>();
+                frame.put("rpm", 750.0);
+                frame.put("load", 40.0);
+                frame.put("lam1", 1.10);
+                frame.put("lam2", 0.90);
+                frame.put("ego1", 100.0);
+                frame.put("ego2", 100.0);
+                pane.feedForTests(frame);
+            }
+            // each table learned from its own wideband (writes reach the tune through Tuning, not in this test)
+            double front = cyl.get(0).session.learner().value(0, 0), rear = cyl.get(1).session.learner().value(0, 0);
+            assertTrue(front > 80, "the lean front gets more fuel: " + front);
+            assertTrue(rear < 80, "the rich rear gets less: " + rear);
+            assertEquals(1.10, cyl.get(0).session.lastFactor(), 1e-9);
+            assertEquals(0.90, cyl.get(1).session.lastFactor(), 1e-9);
+
+            // switching shows the rear; each keeps its own progress
+            double frontHits = cyl.get(0).session.learner().hitSum(0, 0) + cyl.get(0).session.learner().hitSum(1, 1);
+            pane.showCylinderForTests(1);
+            assertSame(cyl.get(1).session, pane.session);
+            pane.showCylinderForTests(0);
+            assertSame(cyl.get(0).session, pane.session);
+            assertEquals(frontHits, cyl.get(0).session.learner().hitSum(0, 0) + cyl.get(0).session.learner().hitSum(1, 1), 1e-9);
+        });
+    }
+
+    private static java.util.List<JComboBox<?>> comboBoxes(Container c) {
+        java.util.List<JComboBox<?>> out = new java.util.ArrayList<>();
+        for (Component k : c.getComponents()) {
+            if (k instanceof JComboBox) {
+                out.add((JComboBox<?>) k);
+            }
+            if (k instanceof Container) {
+                out.addAll(comboBoxes((Container) k));
+            }
+        }
+        return out;
+    }
+
+    @Test
+    void bothCylindersOnOneBankStayOneTable() throws Throwable {
+        IniFileModel ini = twinIni(1, 1);
+        SwingUtilities.invokeAndWait(() -> {
+            UIContext context = new UIContext();
+            context.setOfflineMode(true);
+            context.setIniFileModelForOffline(ini);
+            context.fireConfigImageChanged(twinImage(1, 1));
+            VeAutotunePane pane = new VeAutotunePane(context);
+            pane.tick();
+            assertTrue(pane.cylindersForTests().isEmpty(), "not front / rear: both cylinders read one wideband");
+            assertNotNull(pane.session);
+        });
+    }
+
     @Test
     void menuPutsTheAutotunerRightAfterThePageWithTheVeTable() throws Throwable {
         IniFileModel ini = ini();

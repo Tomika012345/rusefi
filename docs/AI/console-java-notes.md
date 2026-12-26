@@ -588,6 +588,14 @@ this page `refreshAutotunePage` copies the new tune into the page's working imag
 also take the pane out of the hierarchy; the pane only pauses when it is still hidden one event later.
 `TuningTableView.CellDecorator` and `setCellMenu` work in stored (INI array) rows and columns, whatever axis
 flip or inversion the grid shows.
+The page also detaches like INI pages (`CalibrationPanelKey` accepts its key; the workspace gives detached widgets
+the same supplier, and the main view shows a note while the window holds the pane).
+
+[tag:front_rear_cylinders] Front / rear mode (two cylinders on two `cylinderBankSelect` banks, one active
+`veAnalyzeMap` per bank; a map's bank is the trailing number of its lambda channel) keeps one
+`VeAutotunePane.Cylinder` per table. The shown cylinder lives in the pane's fields (`show` swaps them, `capture`
+saves them); the others get every frame with their own `Roles`, write through `writeHidden` and take outside edits
+through `checkHiddenExternalChange`. Background cylinders run VE mode only; delay tests stay on the shown table.
 
 The active INI maps can share a target table while using distinct measured mixture and EGO
 channels. The VE and target load axes can also follow different output channels. Evaluate

@@ -138,6 +138,19 @@ MIT licence) and detaches into its own window with the page's detach button, lik
 page shows a note with "Show the window". Closing the window brings the autotuner back to the page; an open window
 is restored with the console's other detached pages.
 
+## Front / rear cylinders
+
+[tag:front_rear_cylinders] For a V-twin such as a Harley with a VE table per cylinder: when the tune has two cylinders
+(`cylindersCount` 2) on two different fuel banks (`cylinderBankSelect1` / `cylinderBankSelect2`) and the INI offers an
+active VE analysis map for each bank, both tables learn at the same time, each from its own wideband and closed-loop
+correction. A map's bank is the trailing number of its lambda channel (`veAnalyzeAfrLambda2` is bank 2; none is
+bank 1); each cylinder takes the map of the bank `cylinderBankSelect` puts it on. A table titled "Front" or "Rear" is
+named so, otherwise "Cylinder N". The table box at the top right lists "Front · cylinder 1 · wideband 1" and the
+other: it picks the table on screen (status, chart, filters and the table editor follow it); the other cylinder goes on
+learning and writing in the background with its own progress. Start / Pause, settings and Reset progress apply to
+both; delay tests, Revert, Autofill and locks act on the table on screen. Firmware with one shared VE table (like the
+current rusEFI master, also with engine type Harley) stays in the usual one-table mode.
+
 ## Code
 
 `autotune/` holds the engine (no Swing in the core classes): `AutotuneSession`, `VeLearner`, `ExclusionFilter`,

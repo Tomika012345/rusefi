@@ -105,6 +105,47 @@ public final class VeAutotunePane extends JPanel {
     private BinaryProtocol protocol;
     private IniFileModel ini;
     private List<VeAnalyzeMap> maps = new ArrayList<>();
+    /**
+     * [tag:front_rear_cylinders] Front / rear mode: one VE table per cylinder, each learned from its own wideband
+     * and closed-loop correction at the same time. Empty in the usual one-table mode. The cylinder on screen lives
+     * in the page's fields; the others learn and write in the background.
+     */
+    private final List<Cylinder> cylinders = new ArrayList<>();
+    private Cylinder shownCylinder;
+    private double[][] targetShownCurrent;
+
+    /** One cylinder's VE table with everything learning and writing it needs. */
+    static final class Cylinder {
+        final String name;
+        final int number;
+        final int bank;
+        VeAnalyzeMap map;
+        VeAutotune.Grid veGrid;
+        VeAutotune.Grid targetGrid;
+        double[][] written;
+        double[][] targetValues;
+        double[][] targetShown;
+        double quantum;
+        boolean floatTable;
+        Roles roles;
+        AutotuneSession session;
+        long writtenVersion;
+
+        Cylinder(String name, int number, int bank) {
+            this.name = name;
+            this.number = number;
+            this.bank = bank;
+        }
+
+        double tolerance() {
+            return floatTable ? 1e-4 : quantum / 2 + 1e-9;
+        }
+
+        @Override
+        public String toString() {
+            return name + " · cylinder " + number + " · wideband " + bank;
+        }
+    }
     private VeAnalyzeMap map;
     private VeAutotune.Grid veGrid;
     private VeAutotune.Grid targetGrid;
@@ -201,6 +242,9 @@ public final class VeAutotunePane extends JPanel {
             return;
         }
         session.resetProgress();
+        for (Cylinder c : hiddenCylinders()) {
+            c.session.resetProgress();
+        }
         logLine("Progress reset: every cell starts collecting hits again");
         saveSession();
         repaintTables();
@@ -376,6 +420,13 @@ public final class VeAutotunePane extends JPanel {
             repaintTables();
         });
         tableBox.addActionListener(e -> {
+            if (!configuring && !cylinders.isEmpty()) {
+                int i = tableBox.getSelectedIndex();
+                if (i >= 0 && i < cylinders.size() && cylinders.get(i) != shownCylinder) {
+                    show(cylinders.get(i));
+                }
+                return;
+            }
             if (!configuring && tableBox.getSelectedIndex() >= 0 && tableBox.getSelectedIndex() < maps.size()
                 && maps.get(tableBox.getSelectedIndex()) != map) {
                 saveSession();
@@ -430,8 +481,30 @@ public final class VeAutotunePane extends JPanel {
 
     // ------------------------------------------------------------------ tick: connection, samples, writes
 
+    /** Test clock in seconds; null for the real one */
+    private java.util.function.DoubleSupplier testClock;
+
     private double now() {
-        return (System.nanoTime() - startNanos) / 1e9;
+        return testClock != null ? testClock.getAsDouble() : (System.nanoTime() - startNanos) / 1e9;
+    }
+
+    void setClockForTests(java.util.function.DoubleSupplier clock) {
+        testClock = clock;
+    }
+
+    /** One live frame as from the ECU: learned by every cylinder, then each table written at once. */
+    void feedForTests(Map<String, Double> frame) {
+        process(frame);
+        lastWriteMs = 0;
+        maybeWrite(context.getCurrentConfigurationImage());
+        for (Cylinder c : hiddenCylinders()) {
+            lastWriteMs = 0;
+            writeHidden(c);
+        }
+    }
+
+    void startTuningForTests() {
+        start.setSelected(true);
     }
 
     void tick() {
@@ -453,6 +526,9 @@ public final class VeAutotunePane extends JPanel {
         } else if (session != null && image != null) {
             checkExternalChange(image);
             checkTargetChange(image);
+            for (Cylinder c : hiddenCylinders()) {
+                checkHiddenExternalChange(c, image);
+            }
         }
         readMixtureUnit(image);
         updateCards();
@@ -480,14 +556,21 @@ public final class VeAutotunePane extends JPanel {
             status.setText("Waiting for live data");
         }
         maybeWrite(image);
+        for (Cylinder c : hiddenCylinders()) {
+            writeHidden(c);
+        }
         periodic();
         repaintThrottled();
     }
 
     private void process(Map<String, Double> frame) {
         lastFrame = frame;
-        Sample s = new Sample(now(), frame, roles);
+        double t = now();
+        Sample s = new Sample(t, frame, roles);
         session.process(s);
+        for (Cylinder c : hiddenCylinders()) {
+            c.session.process(new Sample(t, frame, c.roles));
+        }
         updateCards();
         settingsTabs.live(frame);
     }
@@ -948,14 +1031,231 @@ public final class VeAutotunePane extends JPanel {
                 setGridSession(null, null);
                 return;
             }
-            for (VeAnalyzeMap m : maps) {
-                tableBox.addItem(m.getTableName());
+            cylinders.clear();
+            shownCylinder = null;
+            List<Cylinder> twin = frontRearCylinders(image);
+            if (twin == null) {
+                for (VeAnalyzeMap m : maps) {
+                    tableBox.addItem(m.getTableName());
+                }
+                tableBox.setVisible(maps.size() > 1);
+            } else {
+                cylinders.addAll(twin);
             }
-            tableBox.setVisible(maps.size() > 1);
         } finally {
             configuring = false;
         }
-        openMap(maps.get(0));
+        if (cylinders.isEmpty()) {
+            openMap(maps.get(0));
+            return;
+        }
+        // every cylinder's table opens and is kept; the first one shows
+        for (Cylinder c : cylinders) {
+            openMap(c.map);
+            if (session == null) {
+                cylinders.clear();
+                return;
+            }
+            capture(c);
+        }
+        configuring = true;
+        for (Cylinder c : cylinders) {
+            tableBox.addItem(c.toString());
+        }
+        tableBox.setVisible(true);
+        tableBox.setToolTipText("Front / rear: each cylinder's VE table learns from its own wideband at the same time; pick the one to show");
+        configuring = false;
+        show(cylinders.get(0));
+        logLine("Front / rear mode: " + cylinders.size() + " VE tables, each learned from its own wideband");
+    }
+
+    /**
+     * [tag:front_rear_cylinders] Front / rear mode when the tune has two cylinders on two fuel banks
+     * ({@code cylinderBankSelect}) and the INI offers a VE table for each bank: a map's bank is the trailing number of its
+     * lambda channel ({@code veAnalyzeAfrLambda2} is bank 2, none is bank 1). Null when that is not the set-up.
+     */
+    List<Cylinder> frontRearCylinders(ConfigurationImage image) {
+        if (maps.size() < 2) {
+            return null;
+        }
+        Double count = numberOrNull("cylindersCount", image);
+        Double b1 = numberOrNull("cylinderBankSelect1", image), b2 = numberOrNull("cylinderBankSelect2", image);
+        if (count == null || Math.round(count) != 2 || b1 == null || b2 == null || Math.round(b1) == Math.round(b2)) {
+            return null;
+        }
+        long[] bankOf = {Math.round(b1), Math.round(b2)};
+        List<Cylinder> out = new ArrayList<>();
+        for (int cyl = 1; cyl <= 2; cyl++) {
+            VeAnalyzeMap found = null;
+            for (VeAnalyzeMap m : maps) {
+                if (mapBank(m) == bankOf[cyl - 1]) {
+                    found = m;
+                    break;
+                }
+            }
+            if (found == null) {
+                return null;
+            }
+            String title = tableTitle(found.getTableName(), image);
+            String lower = title.toLowerCase(Locale.ROOT);
+            String name = lower.contains("front") ? "Front" : lower.contains("rear") ? "Rear" : "Cylinder " + cyl;
+            Cylinder c = new Cylinder(name, cyl, (int) bankOf[cyl - 1]);
+            c.map = found;
+            out.add(c);
+        }
+        return out.get(0).map == out.get(1).map ? null : out;
+    }
+
+    /** The fuel bank a map's wideband reads: the trailing number of its lambda channel, 1 without one. */
+    static int mapBank(VeAnalyzeMap m) {
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("(\\d+)$").matcher(String.valueOf(m.getLambdaChannel()));
+        return matcher.find() ? Integer.parseInt(matcher.group(1)) : 1;
+    }
+
+    private String tableTitle(String tableName, ConfigurationImage image) {
+        try {
+            return new VeAutotune.Grid(ini, image, tableName).title;
+        } catch (RuntimeException e) {
+            return tableName;
+        }
+    }
+
+    private Double numberOrNull(String expr, ConfigurationImage image) {
+        if (ini == null || !ini.findIniField(expr).isPresent()) {
+            return null;
+        }
+        try {
+            Double v = ExpressionEvaluator.evaluateNumericExpression(expr, ini, image);
+            return v == null || !Double.isFinite(v) ? null : v;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Keeps the page's current table, learner and write state in c. */
+    private void capture(Cylinder c) {
+        c.map = map;
+        c.veGrid = veGrid;
+        c.targetGrid = targetGrid;
+        c.written = written;
+        c.targetValues = targetValues;
+        c.targetShown = targetShownCurrent;
+        c.quantum = quantum;
+        c.floatTable = floatTable;
+        c.roles = roles;
+        c.session = session;
+        c.writtenVersion = writtenVersion;
+    }
+
+    /** Puts cylinder c on screen; the one shown before goes on learning in the background. */
+    private void show(Cylinder c) {
+        if (shownCylinder != null && shownCylinder != c) {
+            capture(shownCylinder);
+        }
+        shownCylinder = c;
+        map = c.map;
+        veGrid = c.veGrid;
+        targetGrid = c.targetGrid;
+        written = c.written;
+        targetValues = c.targetValues;
+        targetShownCurrent = c.targetShown;
+        quantum = c.quantum;
+        floatTable = c.floatTable;
+        roles = c.roles;
+        session = c.session;
+        writtenVersion = c.writtenVersion;
+        setGridSession(session, targetShownCurrent);
+        chart.setSession(session);
+        settingsTabs.load(settings, roles, ini == null ? Collections.emptySet() : ini.getAllOutputChannels().keySet());
+        updateRunState();
+        unsubscribe();
+        if (rebuildPage != null && shownIds != null
+            && !showsTables(new String[]{map.getTableName(), map.getLambdaTargetTableName()})) {
+            rebuildPage.run();
+        }
+    }
+
+    /** The cylinders learning in the background (all but the one on screen). */
+    private List<Cylinder> hiddenCylinders() {
+        List<Cylinder> out = new ArrayList<>();
+        if (simulator != null) {
+            // the simulator runs a session of its own
+            return out;
+        }
+        for (Cylinder c : cylinders) {
+            if (c != shownCylinder) {
+                out.add(c);
+            }
+        }
+        return out;
+    }
+
+    /** A background cylinder's learned table into the tune, as for the shown one (no delay tests there). */
+    private void writeHidden(Cylinder c) {
+        VeLearner l = c.session.learner();
+        long t = System.currentTimeMillis();
+        if (l.version() == c.writtenVersion || t - lastWriteMs < WRITE_MS / 2) {
+            return;
+        }
+        double[][] want = l.values();
+        List<int[]> diff = new ArrayList<>();
+        for (int r = 0; r < want.length; r++) {
+            for (int col = 0; col < want[0].length; col++) {
+                if (!c.floatTable && c.quantum > 0) {
+                    want[r][col] = Math.round(want[r][col] / c.quantum) * c.quantum;
+                }
+                if (Math.abs(want[r][col] - c.written[r][col]) > c.tolerance()) {
+                    diff.add(new int[]{r, col});
+                }
+            }
+        }
+        c.writtenVersion = l.version();
+        if (diff.isEmpty()) {
+            return;
+        }
+        ArrayIniField field = c.veGrid.field;
+        boolean ok = context.applyTuneEdit(img -> {
+            for (int[] rc : diff) {
+                ConfigurationImage.setScalarValue(img.getByteBuffer(field.getOffset(rc[0], rc[1]),
+                        field.getType().getStorageSize()), field.getType(), Double.toString(want[rc[0]][rc[1]]),
+                    Field.NO_BIT_OFFSET, field.getMultiplier(), 0);
+            }
+        });
+        if (ok) {
+            for (int[] rc : diff) {
+                c.written[rc[0]][rc[1]] = want[rc[0]][rc[1]];
+            }
+            unburnedChanges += diff.size();
+        }
+    }
+
+    /** A background cylinder's table changed outside the autotuner: take it over, as for the shown one. */
+    private void checkHiddenExternalChange(Cylinder c, ConfigurationImage image) {
+        double[][] now;
+        try {
+            now = read(c.veGrid.field, image);
+        } catch (RuntimeException e) {
+            return;
+        }
+        for (int r = 0; r < now.length; r++) {
+            for (int col = 0; col < now[0].length; col++) {
+                if (Math.abs(now[r][col] - c.written[r][col]) > c.tolerance()) {
+                    c.session.learner().adoptExternalValues(now);
+                    c.written = now;
+                    c.writtenVersion = c.session.learner().version();
+                    logLine(c.name + " VE table changed outside the autotuner; took the new values");
+                    return;
+                }
+            }
+        }
+    }
+
+    List<Cylinder> cylindersForTests() {
+        return cylinders;
+    }
+
+    void showCylinderForTests(int index) {
+        tableBox.setSelectedIndex(index);
     }
 
     private void openMap(VeAnalyzeMap m) {
@@ -1015,6 +1315,7 @@ public final class VeAutotunePane extends JPanel {
                         / (r.isLambdaAfr() ? 14.7 : 1);
                 }
             }
+            targetShownCurrent = targetShown;
             setGridSession(session, targetShown);
             chart.setSession(session);
             settingsTabs.load(settings, r, channels);
@@ -1110,6 +1411,12 @@ public final class VeAutotunePane extends JPanel {
         if (targetGrid != null) {
             names.add(targetGrid.xChannel);
             names.add(targetGrid.yChannel);
+        }
+        // [tag:front_rear_cylinders] the background cylinders' widebands, corrections and target axes too
+        for (Cylinder c : hiddenCylinders()) {
+            names.addAll(c.roles.all().values());
+            names.add(c.targetGrid.xChannel);
+            names.add(c.targetGrid.yChannel);
         }
         // the filter list's channels: role aliases or the INI's own channel names
         for (CustomFilter f : settings.customFilters) {
@@ -1389,6 +1696,13 @@ public final class VeAutotunePane extends JPanel {
         session.setRunning(ve || delayTuning);
         if (session.delayTester() != null) {
             session.delayTester().setArmed(delayTuning);
+        }
+        // the background cylinders learn VE while tuning runs; delay tests stay with the one on screen
+        for (Cylinder c : hiddenCylinders()) {
+            AutotuneSettings own = settings.copy();
+            own.tuneMode = AutotuneSettings.TuneMode.VE;
+            c.session.setSettings(own);
+            c.session.setRunning(ve);
         }
     }
 
