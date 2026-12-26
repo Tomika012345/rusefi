@@ -123,7 +123,9 @@ check. The prompts and rich margins follow the handoff document. Tuned and locke
 
 "Update automatically every …" (30 s to 30 min, default 2 min; the interval is kept with the settings) re-runs
 the accepted options on that interval and accepts the result. Switching it on takes Accept; switching it off or
-changing the interval applies at once. While it runs the Autofill… button turns green and counts down to the next
+changing the interval applies at once. Accept is always available: it previews first when needed, fills what it can,
+and starts auto-update even when nothing can be filled yet (Autofill estimates from tuned cells only; the dialog
+says so when there are none), so the updates fill cells by themselves once cells are tuned. While it runs the Autofill… button turns green and counts down to the next
 update ("Autofill ⟳ 1:57"; the tooltip has the interval and the last update). It stops when the session changes.
 
 The lambda delay table (and the smoothing kernel preview) use the app's table colours from

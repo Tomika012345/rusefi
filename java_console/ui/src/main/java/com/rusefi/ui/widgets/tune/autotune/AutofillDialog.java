@@ -137,7 +137,7 @@ public final class AutofillDialog extends JDialog {
         JButton preview = new JButton("Preview");
         JButton acceptButton = new JButton("Accept");
         JButton cancel = new JButton("Close");
-        acceptButton.setEnabled(false);
+        acceptButton.setToolTipText("Fills the cells (previews first when you have not), and starts auto-update when ticked");
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.TRAILING));
         buttons.add(preview);
         buttons.add(acceptButton);
@@ -145,19 +145,25 @@ public final class AutofillDialog extends JDialog {
         getContentPane().add(new JScrollPane(body));
         getContentPane().add(buttons, BorderLayout.SOUTH);
 
-        preview.addActionListener(e -> {
-            Autofill.Options o = options(selection);
-            last = new Autofill(session.learner(), session.settings()).run(o);
+        Runnable runPreview = () -> {
+            last = new Autofill(session.learner(), session.settings()).run(options(selection));
             host.preview(last);
-            acceptButton.setEnabled(!last.values.isEmpty());
-            accuracy.setText(last.anchors == 0 ? "No tuned cells yet: tune a few cells first."
-                : String.format(Locale.ROOT, "%d cells to fill from %d tuned. Accuracy inside the driven area ± %.1f %%, + %.1f %% per cell further out.",
-                last.values.size(), last.anchors, last.insideError, last.errorPerCell));
-        });
+            accuracy.setText("<html>" + explain(last) + "</html>");
+        };
+        preview.addActionListener(e -> runPreview.run());
+        // Accept is always there: it previews when needed, fills what it can, and starts auto-update even when
+        // nothing can be filled yet (it fills by itself once cells are tuned)
         acceptButton.addActionListener(e -> {
-            if (last != null) {
+            if (last == null) {
+                runPreview.run();
+            }
+            if (!last.values.isEmpty()) {
                 host.accept(last);
-                host.setAutoUpdate(options(selection), autoUpdate.isSelected(), selectedInterval());
+            } else {
+                host.clearPreview();
+            }
+            host.setAutoUpdate(options(selection), autoUpdate.isSelected(), selectedInterval());
+            if (!last.values.isEmpty() || autoUpdate.isSelected()) {
                 dispose();
             }
         });
@@ -168,6 +174,20 @@ public final class AutofillDialog extends JDialog {
         pack();
         setSize(Math.max(getWidth(), 520), Math.min(getHeight(), 760));
         setLocationRelativeTo(owner);
+    }
+
+    /** What a preview found, or why there is nothing to fill. */
+    static String explain(Autofill.Result r) {
+        if (r.anchors == 0) {
+            return "Nothing to fill yet: Autofill estimates from tuned cells, and none is tuned yet. "
+                + "Tick \"Update automatically\" and Accept: it fills by itself once cells are tuned.";
+        }
+        if (r.values.isEmpty()) {
+            return String.format(Locale.ROOT, "Nothing to fill: every cell in scope is tuned, locked or has data (%d tuned).",
+                r.anchors);
+        }
+        return String.format(Locale.ROOT, "%d cells to fill from %d tuned. Accuracy inside the driven area ± %.1f %%, "
+            + "+ %.1f %% per cell further out.", r.values.size(), r.anchors, r.insideError, r.errorPerCell);
     }
 
     private int selectedInterval() {

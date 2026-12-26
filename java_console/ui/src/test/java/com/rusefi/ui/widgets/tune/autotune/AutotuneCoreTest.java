@@ -453,6 +453,16 @@ class AutotuneCoreTest {
     }
 
     @Test
+    void autofillSaysWhyThereIsNothingToFill() {
+        AutotuneSettings st = new AutotuneSettings();
+        VeLearner l = new VeLearner(RPM, LOAD, Grids.filled(LOAD.length, RPM.length, 60), 0, 200, st);
+        Autofill.Result none = new Autofill(l, st).run(new Autofill.Options());
+        assertEquals(0, none.anchors);
+        assertTrue(none.values.isEmpty());
+        assertTrue(AutofillDialog.explain(none).startsWith("Nothing to fill yet"), AutofillDialog.explain(none));
+    }
+
+    @Test
     void customFilterRequiresAndHolds() {
         AutotuneSettings st = new AutotuneSettings();
         st.customFilters.clear();
