@@ -48,9 +48,10 @@ public final class Sample {
         return v == null ? Double.NaN : v;
     }
 
-    /** Whether a filter name reads the wideband: "lambda", "afr" or the lambda channel itself. */
+    /** Whether a filter name reads the wideband: "lambda", "afr", the lambda channel, or an AFR / lambda channel. */
     public boolean isLambda(String name) {
-        return "lambda".equalsIgnoreCase(name) || "afr".equalsIgnoreCase(name) || name.equals(roles.get(Roles.Role.LAMBDA));
+        String n = name.toLowerCase(java.util.Locale.ROOT);
+        return n.contains("lambda") || n.contains("afr") || name.equals(roles.get(Roles.Role.LAMBDA));
     }
 
     public double target() {

@@ -318,6 +318,13 @@ class AutotuneCoreTest {
         assertNull(check(f, roles, st, 13, 0, 1.0));
         assertEquals(ExclusionFilter.Reason.FILTER, check(f, roles, st, 13.1, 0, 1.2), "17.6 AFR");
         assertEquals(java.util.Collections.singletonList("Mixture"), f.blockingFilters());
+        // the INI's own AFR channel is read as it is, and counts as a wideband formula during a fuel cut
+        CustomFilter ini = CustomFilter.parse("AFRValue >= 11 && AFRValue <= 16", CustomFilter.Mode.REQUIRE, 0);
+        Map<String, Double> m = new HashMap<>();
+        m.put("AFRValue", 18.0);
+        Sample afrSample = new Sample(0, m, roles);
+        assertFalse(ini.allows(afrSample));
+        assertTrue(ini.readsLambda(afrSample));
 
         // an INI row: blocks while it holds; its state is kept by name, the row itself comes from the INI
         CustomFilter cold = CustomFilter.ini("Minimum CLT", "coolant", "<", 90, true, 0.5);

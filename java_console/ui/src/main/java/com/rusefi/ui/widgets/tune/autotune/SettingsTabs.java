@@ -339,7 +339,7 @@ final class SettingsTabs {
             table.setPreferredScrollableViewportSize(new Dimension(700, table.getRowHeight() * 8));
             JPanel list = new JPanel(new BorderLayout(4, 4));
             list.setBorder(BorderFactory.createTitledBorder(
-                "Filter list · each ticked formula, plus its hold time; names: rpm, map, tps, clt, lambda, afr… or channels"));
+                "Filter list · each ticked formula, plus its hold time; names: rpm, map, tps, clt, lambda… or the INI's channels"));
             list.add(new JScrollPane(table));
             JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEADING));
             JButton add = new JButton("Add…");
@@ -352,7 +352,7 @@ final class SettingsTabs {
             remove.setToolTipText("Remove a formula; the INI's rows can only be switched off");
             add.addActionListener(e -> {
                 String expr = JOptionPane.showInputDialog(this,
-                    "Formula (names: role aliases like rpm, map, tps, clt, iat, lambda, afr, vss, gear, or channel names)",
+                    "Formula (names: role aliases like rpm, map, tps, clt, iat, lambda, vss, gear, or the INI's channels such as AFRValue)",
                     "tps < 80");
                 if (expr == null) {
                     return;
@@ -459,17 +459,26 @@ final class SettingsTabs {
             s.syncIniOverrides();
         }
 
-        /** Shows mixture formulas in AFR (true) or lambda: the Mixture row is rewritten in that unit. */
+        /** The INI's AFR channel, used by the Mixture formula when the tune shows AFR */
+        static final String AFR_CHANNEL = "AFRValue";
+
+        /**
+         * Shows mixture formulas in AFR (true) or lambda: the Mixture row is rewritten in that unit, on the INI's
+         * AFRValue channel (or the "afr" name, lambda × 14.7, without one).
+         */
         void setAfrDisplay(boolean afr) {
             this.afr = afr;
+            String afrName = channels.contains(AFR_CHANNEL) ? AFR_CHANNEL : "afr";
             for (int i = 0; i < rows.size(); i++) {
                 CustomFilter f = rows.get(i);
                 if (f.source != CustomFilter.Source.USER || !"Mixture".equals(f.name)) {
                     continue;
                 }
                 if (afr && f.onlyUses("lambda")) {
-                    rows.set(i, f.convert("afr", STOICH, 1));
-                } else if (!afr && f.onlyUses("afr")) {
+                    rows.set(i, f.convert(afrName, STOICH, 1));
+                } else if (afr && !afrName.equals("afr") && f.onlyUses("afr")) {
+                    rows.set(i, f.convert(afrName, 1, 1));
+                } else if (!afr && (f.onlyUses("afr") || f.onlyUses(AFR_CHANNEL))) {
                     rows.set(i, f.convert("lambda", 1 / STOICH, 2));
                 }
             }

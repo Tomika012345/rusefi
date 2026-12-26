@@ -372,7 +372,7 @@ class VeAutotunePageTest {
             for (int r = 0; r < filters.getRowCount(); r++) {
                 names.add(filters.getValueAt(r, 1) + ": " + filters.getValueAt(r, 2));
             }
-            assertEquals(java.util.Arrays.asList("RPM: rpm >= 400 && rpm <= 9000", "Mixture: afr >= 8.8 && afr <= 23.5",
+            assertEquals(java.util.Arrays.asList("RPM: rpm >= 400 && rpm <= 9000", "Mixture: AFRValue >= 8.8 && AFRValue <= 23.5",
                 "Minimum CLT: coolant < 60", "dTPS: deltaTps > 50", "VBatt: VBatt < 12", "Minimum TPS: TPSValue < 1"), names);
 
             button(pane, "Simulator").doClick();

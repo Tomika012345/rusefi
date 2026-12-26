@@ -43,9 +43,10 @@ Nothing is burned to flash unless you press **Burn to flash…**.
   * The *filter list* [tag:filter_list] of formulas: on/off, name, formula, mode ("Learn only when" or "Stop
     when"), its own hold time and a live value with Pass / Blocked. Formulas are terms `name op value` joined by
     `&&` (`<`, `>`, `<=`, `>=`, `=`, `!=`, `&` for flag bits); names are role aliases (rpm, map, tps, clt, iat,
-    lambda, vss, gear…), `afr` (lambda × 14.7) or channel names. The list starts with *RPM*
-    (`rpm >= 400 && rpm <= 9000`) and *Mixture* (`lambda >= 0.6 && lambda <= 1.6`, rewritten as
-    `afr >= 8.8 && afr <= 23.5` when the tune shows AFR), then the INI's VeAnalyze filters (their value is
+    lambda, vss, gear…), or the INI's output channels (e.g. `AFRValue`; without an INI, `afr` is
+    lambda × 14.7). The list starts with *RPM* (`rpm >= 400 && rpm <= 9000`) and *Mixture*
+    (`lambda >= 0.6 && lambda <= 1.6`, rewritten on the INI's `AFRValue` as `AFRValue >= 8.8 && AFRValue <= 23.5`
+    when the tune shows AFR; `AFRValue` uses the ECU's own stoichiometric ratio, the rewrite assumes 14.7), then the INI's VeAnalyze filters (their value is
     editable where the INI allows it; on/off, value and hold are kept by name and the rows rebuilt from the INI on
     open; its filters on the RPM and lambda channels are left out, the two formulas cover them), then your own.
     Formulas that read the wideband do not arm during a fuel cut, which reads lean by design and has its own
