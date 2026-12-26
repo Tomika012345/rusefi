@@ -147,6 +147,8 @@ public final class AutotuneSettings {
     public double delaySteadySeconds = 0.8;
 
     // autofill
+    /** Seconds between Autofill auto-updates, while auto-update runs */
+    public int autofillAutoUpdateSeconds = 120;
     public double autofillRichHighLoadPercent = 8;
     public double autofillRichOverrunPercent = 0;
     public double autofillRichOtherPercent = 3;

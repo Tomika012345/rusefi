@@ -19,7 +19,11 @@ public final class AutofillDialog extends JDialog {
 
         void clearPreview();
 
-        void setAutoUpdate(Autofill.Options options, boolean on);
+        void setAutoUpdate(Autofill.Options options, boolean on, int seconds);
+
+        boolean isAutoUpdating();
+
+        int autoUpdateSeconds();
     }
 
     private final JComboBox<Autofill.Induction> induction = new JComboBox<>(Autofill.Induction.values());
@@ -39,7 +43,10 @@ public final class AutofillDialog extends JDialog {
     private final JSpinner richIdle = spinner(0, 0, 30, 0.5);
     private final JCheckBox limitLoad = new JCheckBox("Never above load");
     private final JSpinner maxLoad = spinner(100, 0, 400, 5);
-    private final JCheckBox autoUpdate = new JCheckBox("Update automatically every 2 min");
+    private final JCheckBox autoUpdate = new JCheckBox("Update automatically every");
+    /** Auto-update intervals offered, seconds */
+    static final int[] INTERVALS = {30, 60, 120, 300, 600, 1800};
+    private final JComboBox<String> interval = new JComboBox<>();
     private final JLabel accuracy = new JLabel(" ");
     private Autofill.Result last;
 
@@ -91,7 +98,34 @@ public final class AutofillDialog extends JDialog {
         lim.add(limitLoad);
         lim.add(maxLoad);
         row(c, "", lim, null);
-        row(c, "", autoUpdate, null);
+        for (int sec : INTERVALS) {
+            interval.addItem(sec < 60 ? sec + " s" : sec / 60 + " min");
+        }
+        int current = host.autoUpdateSeconds();
+        int pick = 0;
+        for (int i = 0; i < INTERVALS.length; i++) {
+            if (Math.abs(INTERVALS[i] - current) < Math.abs(INTERVALS[pick] - current)) {
+                pick = i;
+            }
+        }
+        interval.setSelectedIndex(pick);
+        autoUpdate.setSelected(host.isAutoUpdating());
+        JPanel auto = new JPanel(new FlowLayout(FlowLayout.LEADING, 4, 0));
+        auto.add(autoUpdate);
+        auto.add(interval);
+        autoUpdate.setToolTipText("Runs these options again on that interval and accepts the result; the Autofill button counts down while it runs");
+        row(c, "", auto, null);
+        // switching off, or changing the interval while it runs, applies at once; switching on needs Accept
+        autoUpdate.addActionListener(e -> {
+            if (!autoUpdate.isSelected() && host.isAutoUpdating()) {
+                host.setAutoUpdate(null, false, selectedInterval());
+            }
+        });
+        interval.addActionListener(e -> {
+            if (host.isAutoUpdating() && autoUpdate.isSelected()) {
+                host.setAutoUpdate(options(selection), true, selectedInterval());
+            }
+        });
 
         JPanel body = new JPanel();
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
@@ -123,7 +157,7 @@ public final class AutofillDialog extends JDialog {
         acceptButton.addActionListener(e -> {
             if (last != null) {
                 host.accept(last);
-                host.setAutoUpdate(options(selection), autoUpdate.isSelected());
+                host.setAutoUpdate(options(selection), autoUpdate.isSelected(), selectedInterval());
                 dispose();
             }
         });
@@ -134,6 +168,10 @@ public final class AutofillDialog extends JDialog {
         pack();
         setSize(Math.max(getWidth(), 520), Math.min(getHeight(), 760));
         setLocationRelativeTo(owner);
+    }
+
+    private int selectedInterval() {
+        return INTERVALS[Math.max(0, interval.getSelectedIndex())];
     }
 
     public static void open(Window owner, AutotuneSession session, List<int[]> selection, Function<String, Double> tuneValue, Host host) {

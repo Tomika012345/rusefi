@@ -25,16 +25,15 @@ Nothing is burned to flash unless you press **Burn to flash…**.
 
 ## The page and its windows
 
-* **The page**: two rows of equal buttons: Start / Pause, Progress and Change (show or hide the cell pie and bar), Table ▾ (Autofill…, reload,
+* **The page**: two rows of equal buttons: Start / Pause, Progress and Change (show or hide the cell pie and bar), Table ▾ (reload,
   backup, backups folder, test write, table info), Revert VE, Burn to flash…, Simulator; Preset and the window
-  buttons. The autotuner's status (● LEARNING, why learning is off, alarms) is framed text in the top-right
+  buttons (Autofill…, Filters…, Tuning settings…, Lambda delay…, Log…). The autotuner's status (● LEARNING, why learning is off, alarms) is framed text in the top-right
   corner. Below: a 12 s mixture chart as wide as the table, with a translucent area per reason learning was off
   and, in its top-right corner, mixture vs target (λ or AFR as the tune's `useLambdaOnInterface` says) and the VE error; the VE table,
   whose toolbar adds Lock, Unlock and Lock tuned to the editor's own tools (Δ, interpolate, smooth, rebin); a
   right-hand column with the learning-condition lights, then coverage (one summary line, the two main risks,
-  the groups that have cells) and hints when there are any; Autofill… is in the Table menu. The
+  the groups that have cells) and hints when there are any. The
   target table is its own Tuning page.
-* **Mapping…**: which output channel plays which role. Saved per firmware signature.
 * **Filters…**: one column. *Conditions* in two columns (Engine | Fuelling, Mixture, Filters), each a tick box
   (unticked: it never stops learning, shown as "off" on the page) and its hold-off in seconds. *Thresholds*: RPM
   from/to (below: cranking, above: RPM above range), valid mixture from/to in λ or AFR as the tune shows mixture,
@@ -45,7 +44,8 @@ Nothing is burned to flash unless you press **Burn to flash…**.
   (`clt > 60`, the default); there is no shift condition.
 * **Tuning settings…**: crediting, correction, averaging, strength, authority (step, total, direction, idle and
   high-load regions), smoothing while learning (with a kernel preview), tuned / auto-lock / drift, lean alarm
-  and autofill margins. Presets: Safe first drive (default), Rough-in, Refine, Maintain, Custom.
+  and autofill margins. Presets: Safe first drive (default), Rough-in, Refine, Maintain, Custom. Its second tab,
+  Mapping, sets which output channel plays which role, saved per firmware signature.
 * **Lambda delay…**: the delay table, below.
 * **Log…**: what happened and every warning; the button shows unread warnings.
 
@@ -108,6 +108,11 @@ Until a table is set, the generic formula `a + b / (RPM × load)` with lag appli
 Estimates untuned cells from tuned ones. It fits an engine-shaped prior to the tuned cells, or uses the existing
 table's shape for a base map or an earlier tune. Each estimated cell shows its own ± error, from a leave-one-out
 check. The prompts and rich margins follow the handoff document. Tuned and locked cells are never changed.
+
+"Update automatically every …" (30 s to 30 min, default 2 min; the interval is kept with the settings) re-runs
+the accepted options on that interval and accepts the result. Switching it on takes Accept; switching it off or
+changing the interval applies at once. While it runs the Autofill… button turns green and counts down to the next
+update ("Autofill ⟳ 1:57"; the tooltip has the interval and the last update). It stops when the session changes.
 
 ## Code
 

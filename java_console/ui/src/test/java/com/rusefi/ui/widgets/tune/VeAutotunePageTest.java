@@ -162,7 +162,7 @@ class VeAutotunePageTest {
             java.util.List<String> texts = new java.util.ArrayList<>();
             collectTexts(pane, texts);
             assertTrue(texts.contains("Lambda delay…"), texts.toString());
-            for (String t : new String[]{"Mapping…", "Filters…", "Tuning settings…", "Log…"}) {
+            for (String t : new String[]{"Autofill…", "Filters…", "Tuning settings…", "Log…"}) {
                 assertTrue(texts.contains(t), t);
             }
             for (String t : texts) {
@@ -223,7 +223,7 @@ class VeAutotunePageTest {
             java.util.List<String> page = new java.util.ArrayList<>();
             collectTexts(pane, page);
             for (String gone : new String[]{"Undo last minute", "Undo last", "Smooth selection…", "Stats", "Selection",
-                "VE table", "Target λ / AFR", "Autotune status", "By status", "Tuning colours", "Autofill…"}) {
+                "VE table", "Target λ / AFR", "Autotune status", "By status", "Tuning colours", "Mapping…"}) {
                 assertFalse(page.contains(gone), gone);
             }
 
@@ -322,6 +322,29 @@ class VeAutotunePageTest {
                 findMixtureRow((Container) kids[i], out);
             }
         }
+    }
+
+    @Test
+    void mappingIsATabOfTuningSettingsAndAutoUpdateShowsOnTheAutofillButton() throws Throwable {
+        SwingUtilities.invokeAndWait(() -> {
+            UIContext context = new UIContext();
+            context.setOfflineMode(true);
+            VeAutotunePane pane = new VeAutotunePane(context);
+            button(pane, "Simulator").doClick();
+            assertEquals("Autofill…", pane.autofillButtonTextForTests());
+            pane.setAutofillAutoUpdate(new com.rusefi.ui.widgets.tune.autotune.Autofill.Options(), true, 300);
+            assertTrue(pane.autofillButtonTextForTests().matches("Autofill ⟳ \\d+:\\d\\d"), pane.autofillButtonTextForTests());
+            assertTrue(pane.autofillButtonTextForTests().startsWith("Autofill ⟳ 5:") || pane.autofillButtonTextForTests().equals("Autofill ⟳ 4:59"));
+            assertEquals(300, pane.autoUpdateSeconds());
+            pane.setAutofillAutoUpdate(null, false, 300);
+            assertEquals("Autofill…", pane.autofillButtonTextForTests());
+
+            JTabbedPane tabs = pane.settingsWindowTabsForTests();
+            assertEquals(2, tabs.getTabCount());
+            assertEquals("Tuning", tabs.getTitleAt(0));
+            assertEquals("Mapping", tabs.getTitleAt(1));
+            button(pane, "Simulator").doClick();
+        });
     }
 
     @Test

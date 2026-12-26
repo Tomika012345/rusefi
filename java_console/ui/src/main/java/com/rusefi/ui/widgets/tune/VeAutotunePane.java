@@ -61,7 +61,8 @@ public final class VeAutotunePane extends JPanel {
     // mode bar
     private final JComboBox<AutotuneSettings.Preset> presetBox = new JComboBox<>(AutotuneSettings.Preset.values());
     // windows
-    private final JButton mappingButton = new JButton("Mapping…");
+    private final JButton autofillButton = new JButton("Autofill…");
+    private JTabbedPane settingsWindowTabs;
     private final JButton filtersButton = new JButton("Filters…");
     private final JButton settingsButton = new JButton("Tuning settings…");
     private final JButton delayButton = new JButton("Lambda delay…");
@@ -146,9 +147,10 @@ public final class VeAutotunePane extends JPanel {
         add(buildLiveTab());
         log.setEditable(false);
         log.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        mappingButton.addActionListener(e -> openWindow("Mapping", settingsTabs.mapping(), new Dimension(720, 560)));
+        autofillButton.addActionListener(e -> openAutofill());
+        refreshAutofillButton();
         filtersButton.addActionListener(e -> openWindow("Filters", settingsTabs.filters(), new Dimension(820, 860)));
-        settingsButton.addActionListener(e -> openWindow("Tuning settings", settingsTabs.tuning(), new Dimension(720, 760)));
+        settingsButton.addActionListener(e -> openWindow("Tuning settings", settingsWindowTabs(), new Dimension(720, 760)));
         logButton.addActionListener(e -> {
             unreadWarnings = 0;
             refreshLogButton();
@@ -197,7 +199,7 @@ public final class VeAutotunePane extends JPanel {
         bars.add(burn);
         bars.add(demo);
         bars.add(presetBox);
-        bars.add(mappingButton);
+        bars.add(autofillButton);
         bars.add(filtersButton);
         bars.add(settingsButton);
         bars.add(delayButton);
@@ -413,14 +415,21 @@ public final class VeAutotunePane extends JPanel {
             lastSaveMs = t;
             saveSession();
         }
-        if (autoUpdateOptions != null && t - lastAutoUpdateMs > 120_000) {
+        if (autoUpdateOptions != null && session != autoUpdateSession) {
+            // a new session (another table, the simulator started or stopped): the old options no longer apply
+            stopAutoUpdate("Autofill auto-update stopped: the session changed");
+        }
+        if (autoUpdateOptions != null && t - lastAutoUpdateMs >= autoUpdateSeconds() * 1000L) {
             lastAutoUpdateMs = t;
             Autofill.Result res = new Autofill(session.learner(), session.settings()).run(autoUpdateOptions);
+            lastAutoUpdateCells = res.values.size();
+            lastAutoUpdateAt = t;
             if (!res.values.isEmpty()) {
                 Autofill.accept(session.learner(), res, now());
                 logLine("Autofill updated " + res.values.size() + " cells");
             }
         }
+        refreshAutofillButton();
         fillDelayTableWhenCovered();
         while (warningsShown < session.warnings().size()) {
             logLine("⚠ " + session.warnings().get(warningsShown++));
@@ -1547,6 +1556,75 @@ public final class VeAutotunePane extends JPanel {
         w.toFront();
     }
 
+    /** The Tuning settings window: the tuning form, and the signal mapping as a second tab. */
+    private JTabbedPane settingsWindowTabs() {
+        if (settingsWindowTabs == null) {
+            settingsWindowTabs = new JTabbedPane();
+            settingsWindowTabs.addTab("Tuning", settingsTabs.tuning());
+            settingsWindowTabs.addTab("Mapping", settingsTabs.mapping());
+        }
+        return settingsWindowTabs;
+    }
+
+    JTabbedPane settingsWindowTabsForTests() {
+        return settingsWindowTabs();
+    }
+
+    private AutotuneSession autoUpdateSession;
+    private long lastAutoUpdateAt;
+    private int lastAutoUpdateCells = -1;
+
+    int autoUpdateSeconds() {
+        return Math.max(10, settings.autofillAutoUpdateSeconds);
+    }
+
+    /** Turns Autofill's auto-update on or off; the interval is kept with the settings. */
+    void setAutofillAutoUpdate(Autofill.Options o, boolean on, int seconds) {
+        boolean was = autoUpdateOptions != null;
+        settings.autofillAutoUpdateSeconds = Math.max(10, seconds);
+        autoUpdateOptions = on ? o : null;
+        autoUpdateSession = on ? session : null;
+        lastAutoUpdateMs = System.currentTimeMillis();
+        lastAutoUpdateCells = -1;
+        if (on != was || on) {
+            logLine(on ? "Autofill auto-update every " + interval(autoUpdateSeconds()) : "Autofill auto-update off");
+        }
+        refreshAutofillButton();
+    }
+
+    private void stopAutoUpdate(String why) {
+        autoUpdateOptions = null;
+        autoUpdateSession = null;
+        logLine(why);
+        refreshAutofillButton();
+    }
+
+    static String interval(int seconds) {
+        return seconds < 60 ? seconds + " s" : seconds % 60 == 0 ? seconds / 60 + " min" : seconds / 60 + " min " + seconds % 60 + " s";
+    }
+
+    /** The Autofill button doubles as the auto-update indicator: a countdown to the next update while it runs. */
+    private void refreshAutofillButton() {
+        if (autoUpdateOptions == null) {
+            autofillButton.setText("Autofill…");
+            autofillButton.setForeground(null);
+            autofillButton.setToolTipText("Estimates cells without data from the tuned ones");
+            return;
+        }
+        long left = Math.max(0, autoUpdateSeconds() * 1000L - (System.currentTimeMillis() - lastAutoUpdateMs)) / 1000;
+        autofillButton.setText(String.format(Locale.ROOT, "Autofill ⟳ %d:%02d", left / 60, left % 60));
+        autofillButton.setForeground(new Color(0x2e7d32)); // [tag:fixed_color] status/data colour with the same meaning in every theme
+        String last = lastAutoUpdateCells < 0 ? "no update yet"
+            : "last update " + new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date(lastAutoUpdateAt))
+            + ", " + lastAutoUpdateCells + " cells";
+        autofillButton.setToolTipText("<html>Auto-update every " + interval(autoUpdateSeconds()) + " is running<br>"
+            + "Next in " + left + " s; " + last + "<br>Open Autofill to change the interval or stop it</html>");
+    }
+
+    String autofillButtonTextForTests() {
+        return autofillButton.getText();
+    }
+
     private void refreshLogButton() {
         logButton.setText(unreadWarnings == 0 ? "Log…" : "Log (" + unreadWarnings + " ⚠)…");
         logButton.setForeground(unreadWarnings == 0 ? null : new Color(0xe65100)); // [tag:fixed_color] status/data colour with the same meaning in every theme
@@ -1642,11 +1720,6 @@ public final class VeAutotunePane extends JPanel {
                 floatTable ? "any" : Double.toString(quantum), roles.get(Roles.Role.LAMBDA), roles.get(Roles.Role.EGO),
                 map == null ? "-" : map.getLambdaTargetTableName()));
         });
-        JMenuItem autofill = new JMenuItem("Autofill…");
-        autofill.setToolTipText("Estimates cells without data from the tuned ones");
-        autofill.addActionListener(e -> openAutofill());
-        m.add(autofill);
-        m.addSeparator();
         m.add(reload);
         m.add(backup);
         m.add(folder);
@@ -1940,9 +2013,16 @@ public final class VeAutotunePane extends JPanel {
                 setPreview(null, null);
             }
 
-            public void setAutoUpdate(Autofill.Options o, boolean on) {
-                autoUpdateOptions = on ? o : null;
-                lastAutoUpdateMs = System.currentTimeMillis();
+            public void setAutoUpdate(Autofill.Options o, boolean on, int seconds) {
+                setAutofillAutoUpdate(o, on, seconds);
+            }
+
+            public boolean isAutoUpdating() {
+                return autoUpdateOptions != null;
+            }
+
+            public int autoUpdateSeconds() {
+                return VeAutotunePane.this.autoUpdateSeconds();
             }
         });
     }

@@ -65,15 +65,26 @@ public class VeAutotuneDemoScreenshot {
             shot(delay, new File(out, names[i] + ".png"));
         }
         SwingUtilities.invokeAndWait(() -> delay.setVisible(false));
-        String[][] windows = {{"Mapping…", "Mapping", "mapping"}, {"Filters…", "Filters", "filters"},
+        String[][] windows = {{"Autofill…", "Autofill", "autofill"}, {"Filters…", "Filters", "filters"},
             {"Tuning settings…", "Tuning settings", "settings"}, {"Log…", "Log", "log"}};
         for (String[] w : windows) {
             SwingUtilities.invokeAndWait(() -> find(pane[0], JButton.class, w[0]).doClick());
             Thread.sleep(400);
             Window opened = window(w[1]);
             shot(opened, new File(out, "autotune_" + w[2] + ".png"));
+            if (w[2].equals("settings")) {
+                SwingUtilities.invokeAndWait(() -> pane[0].settingsWindowTabsForTests().setSelectedIndex(1));
+                Thread.sleep(300);
+                shot(opened, new File(out, "autotune_settings_mapping.png"));
+                SwingUtilities.invokeAndWait(() -> pane[0].settingsWindowTabsForTests().setSelectedIndex(0));
+            }
             SwingUtilities.invokeAndWait(() -> opened.setVisible(false));
         }
+        // the Autofill button counts down while auto-update runs
+        SwingUtilities.invokeAndWait(() -> pane[0].setAutofillAutoUpdate(
+            new com.rusefi.ui.widgets.tune.autotune.Autofill.Options(), true, 120));
+        Thread.sleep(2500);
+        shot(frame[0], new File(out, "autotune_autoupdate.png"));
         System.exit(0);
     }
 
