@@ -159,6 +159,20 @@ public final class AutotuneSession {
     }
 
     /** Share of driving time spent in tuned or locked cells, 0..1 */
+    /** Reset progress: every cell's samples, hits and auto-lock start again, and the driving-time counts. */
+    public void resetProgress() {
+        java.util.List<int[]> all = new java.util.ArrayList<>();
+        for (int r = 0; r < learner.rows; r++) {
+            for (int c = 0; c < learner.cols; c++) {
+                all.add(new int[]{r, c});
+            }
+        }
+        learner.resetStatistics(all);
+        drivingSeconds = 0;
+        tunedDrivingSeconds = 0;
+        learningSeconds = 0;
+    }
+
     public double tunedTimeShare() {
         return drivingSeconds <= 0 ? 0 : tunedDrivingSeconds / drivingSeconds;
     }

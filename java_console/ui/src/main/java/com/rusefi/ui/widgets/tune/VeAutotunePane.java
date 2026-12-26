@@ -57,7 +57,9 @@ public final class VeAutotunePane extends JPanel {
     private final JButton tableMenu = new JButton("Table ▾");
     private final JButton revert = new JButton("Revert VE");
     private final JButton burn = new JButton("Burn to flash…");
+    /** The simulated engine: no longer on the page, kept for the tests and screenshots */
     private final JToggleButton demo = new JToggleButton("Simulator");
+    private final JButton resetProgress = new JButton("Reset progress…");
     // mode bar
     private final JComboBox<AutotuneSettings.Preset> presetBox = new JComboBox<>(AutotuneSettings.Preset.values());
     // windows
@@ -184,6 +186,31 @@ public final class VeAutotunePane extends JPanel {
 
     // ------------------------------------------------------------------ layout
 
+    /**
+     * Reset progress: after a yes, every cell's samples, weighted hits, confidence, status and auto-lock start again,
+     * and so do the driving-time counts; the VE values, manual locks and the delay table stay.
+     */
+    void resetProgress(boolean ask) {
+        if (session == null) {
+            return;
+        }
+        if (ask && JOptionPane.showConfirmDialog(this,
+            "Reset the tune progress?\nEvery cell's hits, confidence and status start again (auto-locks too).\n"
+                + "The VE values, your locks and the lambda delay table stay.",
+            "Reset progress", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.OK_OPTION) {
+            return;
+        }
+        session.resetProgress();
+        logLine("Progress reset: every cell starts collecting hits again");
+        saveSession();
+        repaintTables();
+        side.refresh();
+    }
+
+    void toggleSimulatorForTests() {
+        demo.doClick();
+    }
+
     private JToggleButton chartToggle, coverageToggle;
     /** Static: the side panel, built in a field initialiser, needs it before the instance fields below */
     private static final java.util.prefs.Preferences viewPrefs =
@@ -252,14 +279,15 @@ public final class VeAutotunePane extends JPanel {
         bars.add(tableMenu);
         bars.add(revert);
         bars.add(burn);
-        bars.add(demo);
+        bars.add(resetProgress);
         bars.add(presetBox);
         bars.add(autofillButton);
         bars.add(filtersButton);
         bars.add(settingsButton);
         bars.add(delayButton);
         bars.add(logButton);
-        demo.setToolTipText("Run a demo session on the built-in simulated engine (no ECU needed)");
+        resetProgress.setToolTipText("Start the tune progress again: every cell's hits, confidence and status; VE values and locks stay");
+        resetProgress.addActionListener(e -> resetProgress(true));
         pieBox.setToolTipText("Show tune progress: a pie in each VE cell, full when it has enough data");
         barBox.setToolTipText("Show VE change: a bar in each VE cell, up or down by how far the autotuner moved it");
         for (JToggleButton t : new JToggleButton[]{pieBox, barBox}) {

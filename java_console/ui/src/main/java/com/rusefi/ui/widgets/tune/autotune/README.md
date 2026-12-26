@@ -15,10 +15,7 @@ full height and a red cap at the cell's change limit), both only where they fit 
 colours. Pointing at a group in the cell counts (no data, learning, tuned, locked, drifting…) frames its cells
 in the table. Locked cells
 have a blue frame (a corner tab in narrow cells), drifting cells an orange frame; a cell's tooltip shows its
-statistics. The
-simulator's table shows in the same editor, from a one-table INI kept in memory (`SimulatorVeTable`), with
-the blue cursor at the simulated rpm and load. The simulator runs a session of its own (the open table's axes
-and VE, target λ 1.00); the tune's session is not touched.
+statistics.
 
 Learned values go to ECU RAM through Tuning's working tune, so Tuning's write mode, undo and autosave apply.
 Nothing is burned to flash unless you press **Burn to flash…**.
@@ -26,7 +23,9 @@ Nothing is burned to flash unless you press **Burn to flash…**.
 ## The page and its windows
 
 * **The page**: two rows of equal buttons: Start / Pause, Progress and Change (show or hide the cell pie and bar), Table ▾ (reload,
-  backup, backups folder, test write, table info), Revert VE, Burn to flash…, Simulator; Preset and the window
+  backup, backups folder, test write, table info), Revert VE, Burn to flash…, Reset progress… (after a
+  yes, every cell's samples, weighted hits, confidence, status and auto-lock start again, and the driving-time
+  share; VE values, manual locks and the delay table stay); Preset and the window
   buttons (Autofill…, Filters…, Tuning settings…, Lambda delay…, Log…). The autotuner's status (● LEARNING, why learning is off, alarms) is framed text in the top-right
   corner. Below: a 12 s mixture chart as wide as the table (the "▾ Mixture graph" button above it hides or shows it; both show / hide states are remembered), with a translucent area per reason learning was off
   and, in its top-right corner, mixture vs target (λ or AFR as the tune's `useLambdaOnInterface` says) and the VE error; the VE table,
@@ -63,7 +62,9 @@ Nothing is burned to flash unless you press **Burn to flash…**.
 
 Each window opens next to the console and keeps its state when closed.
 
-Without an ECU, the **Simulator** button runs a demo session on a simulated engine with a hidden "true" VE.
+The page has no simulator button. For the tests and screenshots (`toggleSimulatorForTests`) a simulated engine
+with a hidden "true" VE runs a session of its own (the open table's axes and VE, target λ 1.00) on Tuning's editor,
+from a one-table INI kept in memory (`SimulatorVeTable`), with the blue cursor at the simulated rpm and load.
 
 ## How it learns
 

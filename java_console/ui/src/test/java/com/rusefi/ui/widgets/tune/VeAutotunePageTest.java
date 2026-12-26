@@ -293,7 +293,7 @@ class VeAutotunePageTest {
             UIContext context = new UIContext();
             context.setOfflineMode(true);
             VeAutotunePane pane = new VeAutotunePane(context);
-            button(pane, "Simulator").doClick();
+            pane.toggleSimulatorForTests();
             assertEquals("Autofill…", pane.autofillButtonTextForTests());
             pane.setAutofillAutoUpdate(new com.rusefi.ui.widgets.tune.autotune.Autofill.Options(), true, 300);
             assertTrue(pane.autofillButtonTextForTests().matches("Autofill ⟳ \\d+:\\d\\d"), pane.autofillButtonTextForTests());
@@ -306,7 +306,7 @@ class VeAutotunePageTest {
             assertEquals(2, tabs.getTabCount());
             assertEquals("Tuning", tabs.getTitleAt(0));
             assertEquals("Mapping", tabs.getTitleAt(1));
-            button(pane, "Simulator").doClick();
+            pane.toggleSimulatorForTests();
         });
     }
 
@@ -316,7 +316,7 @@ class VeAutotunePageTest {
             UIContext context = new UIContext();
             context.setOfflineMode(true);
             VeAutotunePane pane = new VeAutotunePane(context);
-            button(pane, "Simulator").doClick();
+            pane.toggleSimulatorForTests();
             try {
                 // start from shown, whatever an earlier run left in the preferences
                 if (!pane.chartToggleForTests().isSelected()) {
@@ -350,7 +350,50 @@ class VeAutotunePageTest {
                 less.doClick();
                 assertEquals(3, pane.riskItemsForTests().size());
             } finally {
-                button(pane, "Simulator").doClick();
+                pane.toggleSimulatorForTests();
+            }
+        });
+    }
+
+    @Test
+    void resetProgressStartsTheCountsAgainAndKeepsValuesAndLocks() throws Throwable {
+        SwingUtilities.invokeAndWait(() -> {
+            UIContext context = new UIContext();
+            context.setOfflineMode(true);
+            VeAutotunePane pane = new VeAutotunePane(context);
+            java.util.List<String> texts = new java.util.ArrayList<>();
+            collectTexts(pane, texts);
+            assertTrue(texts.contains("Reset progress…"), texts.toString());
+            assertFalse(texts.contains("Simulator"), "the simulator is off the page");
+            pane.toggleSimulatorForTests();
+            try {
+                button(pane, "Start tuning").doClick();
+                for (int i = 0; i < 1200; i++) {
+                    pane.tick();
+                }
+                com.rusefi.ui.widgets.tune.autotune.VeLearner l = pane.session.learner();
+                l.setLocked(java.util.Collections.singletonList(new int[]{5, 5}), true);
+                double hits = 0;
+                for (int r = 0; r < l.rows; r++) {
+                    for (int c = 0; c < l.cols; c++) {
+                        hits += l.hitSum(r, c);
+                    }
+                }
+                assertTrue(hits > 0, "the drive collected hits");
+                double[][] values = l.values();
+                pane.resetProgress(false);
+                for (int r = 0; r < l.rows; r++) {
+                    for (int c = 0; c < l.cols; c++) {
+                        assertEquals(0, l.hitSum(r, c), 1e-9);
+                        assertEquals(0, l.confidence(r, c), 1e-9);
+                        assertEquals(values[r][c], l.value(r, c), 1e-9, "VE values stay");
+                        assertNotEquals(com.rusefi.ui.widgets.tune.autotune.VeLearner.Status.AUTO_LOCKED, l.status(r, c));
+                    }
+                }
+                assertEquals(com.rusefi.ui.widgets.tune.autotune.VeLearner.Status.LOCKED, l.status(5, 5), "manual locks stay");
+                assertEquals(0, pane.session.tunedTimeShare(), 1e-9);
+            } finally {
+                pane.toggleSimulatorForTests();
             }
         });
     }
@@ -361,7 +404,7 @@ class VeAutotunePageTest {
             UIContext context = new UIContext();
             context.setOfflineMode(true);
             VeAutotunePane pane = new VeAutotunePane(context);
-            button(pane, "Simulator").doClick();
+            pane.toggleSimulatorForTests();
             TuningTableView view = pane.simViewForTests();
             assertNotNull(view, "the simulator's table is in Tuning's editor");
             JTable table = view.getTableForTests();
@@ -389,7 +432,7 @@ class VeAutotunePageTest {
             assertTrue(pane.session.learner().isLocked(top[0], top[1]));
             table.setValueAt(77.0, 0, 1);
             assertEquals(77.0, pane.session.learner().value(top[0], top[1]), 1e-6);
-            button(pane, "Simulator").doClick();
+            pane.toggleSimulatorForTests();
             assertNull(pane.simViewForTests(), "gone when the simulator stops");
         });
     }
@@ -420,7 +463,7 @@ class VeAutotunePageTest {
             assertEquals(java.util.Arrays.asList("RPM: rpm >= 400 && rpm <= 9000", "Mixture: AFRValue >= 8.8 && AFRValue <= 23.5",
                 "Minimum CLT: coolant < 60", "dTPS: deltaTps > 50", "VBatt: VBatt < 12", "Minimum TPS: TPSValue < 1"), names);
 
-            button(pane, "Simulator").doClick();
+            pane.toggleSimulatorForTests();
             assertNotSame(tuneSession, pane.session, "the simulator runs its own session");
             button(pane, "Start tuning").doClick();
             int corrections = 0;

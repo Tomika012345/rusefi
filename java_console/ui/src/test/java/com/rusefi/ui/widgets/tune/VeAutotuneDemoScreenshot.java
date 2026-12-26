@@ -31,7 +31,7 @@ public class VeAutotuneDemoScreenshot {
         });
         Thread.sleep(500);
         SwingUtilities.invokeAndWait(() -> {
-            find(pane[0], JToggleButton.class, "Simulator").doClick();
+            pane[0].toggleSimulatorForTests();
             find(pane[0], JToggleButton.class, "Start tuning").doClick();
             find(pane[0], JButton.class, "Lambda delay…").doClick();
         });
