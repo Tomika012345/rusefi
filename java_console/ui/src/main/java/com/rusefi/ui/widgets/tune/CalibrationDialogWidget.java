@@ -1579,6 +1579,18 @@ public class CalibrationDialogWidget {
         this.autotunePage = autotunePage;
     }
 
+    private java.util.function.BooleanSupplier autotuneDetached = () -> false;
+    private Runnable showAutotuneWindow = () -> { };
+
+    /**
+     * [tag:ve_autotune_page] The main view: whether the autotuner is in its own window, and how to bring that
+     * window forward; while it is, the page shows a note instead of the autotuner.
+     */
+    void setAutotuneDetached(java.util.function.BooleanSupplier detached, Runnable showWindow) {
+        this.autotuneDetached = detached;
+        this.showAutotuneWindow = showWindow;
+    }
+
     /**
      * [tag:ve_autotune_page] The autotuner writes cells every half second, and each write redraws the page.
      * While its page shows, the new tune is copied into the page's working image and the tables re-read in
@@ -1610,6 +1622,15 @@ public class CalibrationDialogWidget {
         JPanel body = preparePageHelp(contentPane, null, ini, key);
         if (pane == null || workingImage == null) {
             body.add(new JLabel("Connect to the ECU or load a tune to use the VE autotuner"));
+            return;
+        }
+        if (autotuneDetached.getAsBoolean()) {
+            JPanel note = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 8));
+            note.add(new JLabel("VE autotune is open in its own window. Close that window to bring it back here."));
+            JButton front = new JButton("Show the window");
+            front.addActionListener(e -> showAutotuneWindow.run());
+            note.add(front);
+            body.add(note);
             return;
         }
         viewportPane.fillWidth = true;

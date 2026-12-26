@@ -109,6 +109,26 @@ public class VeAutotunePageScreenshot {
         });
         Thread.sleep(600);
         shot(frame[0], new File(out, "page_ve_colours.png"));
+        // the navigation with the autotune icon, then the page popped out into its own window
+        shot(frame[0], new File(out, "page_nav.png"));
+        SwingUtilities.invokeAndWait(() -> {
+            for (JButton b : findAll(frame[0].getContentPane(), JButton.class)) {
+                if ("Detach panel".equals(b.getAccessibleContext().getAccessibleName()) && b.isShowing()) {
+                    b.doClick();
+                    break;
+                }
+            }
+        });
+        Thread.sleep(1500);
+        shot(frame[0], new File(out, "page_after_detach.png"));
+        for (Window w : Window.getWindows()) {
+            if (w.isVisible() && w != frame[0] && w.getWidth() > 600) {
+                java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(w.getWidth(), w.getHeight(),
+                    java.awt.image.BufferedImage.TYPE_INT_RGB);
+                SwingUtilities.invokeAndWait(() -> w.paint(img.getGraphics()));
+                javax.imageio.ImageIO.write(img, "png", new File(out, "page_detached_window.png"));
+            }
+        }
         // the Filters window with the INI's filters in the list
         SwingUtilities.invokeAndWait(() -> {
             for (JButton b : findAll(pane, JButton.class)) {

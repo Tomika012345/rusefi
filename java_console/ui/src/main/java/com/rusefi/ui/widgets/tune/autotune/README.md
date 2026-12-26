@@ -131,6 +131,12 @@ update ("Autofill ⟳ 1:57"; the tooltip has the interval and the last update). 
 The lambda delay table (and the smoothing kernel preview) use the app's table colours from
 `CalibrationColorPalette`, light or dark with the theme, with black or white text per cell, like Tuning's editor.
 
+The page has a violet wand icon in the Tuning navigation (`icons/tuning/autotune48.png`, the Tabler Icons "wand",
+MIT licence) and detaches into its own window with the page's detach button, like the INI's pages
+(`CalibrationPanelWorkspace`, `[tag:ve_autotune_page]`). The window holds the one autotuner; meanwhile the Tuning
+page shows a note with "Show the window". Closing the window brings the autotuner back to the page; an open window
+is restored with the console's other detached pages.
+
 ## Code
 
 `autotune/` holds the engine (no Swing in the core classes): `AutotuneSession`, `VeLearner`, `ExclusionFilter`,

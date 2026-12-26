@@ -238,6 +238,8 @@ public class SettingsMenuTree {
         featureIcons.put("energySystems", loadTuningIcon("battery", 18));
         featureIcons.put("ignitionInputDialog", loadTuningIcon("key", 18));
         featureIcons.put("engineChars", loadTuningIcon("file-info", 18));
+        // [tag:ve_autotune_page] Tabler "wand" (MIT), violet like no other page
+        featureIcons.put(VeAutotunePage.KEY, loadTuningIcon("autotune", 18));
 
         return new DefaultTreeCellRenderer() {
             private final SeparatorRenderer separatorRenderer = new SeparatorRenderer();

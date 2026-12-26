@@ -181,7 +181,7 @@ public class TuningPane {
             config == null ? null : config.getChild("table_orientation"));
         right = workspace.getPrimary();
         // [tag:ve_autotune_page] one autotuner for the Tuning tab, made when its page first opens
-        right.setAutotunePage(() -> {
+        workspace.setAutotunePage(() -> {
             if (autotune == null) {
                 autotune = new VeAutotunePane(uiContext);
             }

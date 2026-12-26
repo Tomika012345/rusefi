@@ -133,6 +133,29 @@ public final class CalibrationPanelWorkspace {
         });
     }
 
+    /** [tag:ve_autotune_page] The one autotuner, for the main view and for its own window. */
+    private Supplier<VeAutotunePane> autotunePage;
+
+    /**
+     * [tag:ve_autotune_page] Supplies the one autotuner. Its page can detach like any other: the window then
+     * holds the autotuner, and the main view shows a note with a button that brings the window forward.
+     */
+    public void setAutotunePage(Supplier<VeAutotunePane> autotunePage) {
+        this.autotunePage = autotunePage;
+        primary.setAutotunePage(autotunePage);
+        primary.setAutotuneDetached(() -> {
+            DetachedPanel panel = panels.get(new CalibrationPanelKey(VeAutotunePage.KEY));
+            return panel != null && panel.window != null;
+        }, () -> openPanel(VeAutotunePage.KEY));
+    }
+
+    /** The main view, on the autotune page, takes the autotuner back or shows the note: after a window opens or closes. */
+    private void refreshPrimaryAutotune() {
+        if (VeAutotunePage.isKey(primary.getCurrentKey()) && ini != null && image != null) {
+            primary.update(primary.getCurrentKey(), ini, image);
+        }
+    }
+
     public CalibrationDialogWidget getPrimary() {
         return primary;
     }
@@ -444,6 +467,7 @@ public final class CalibrationPanelWorkspace {
     /** @param position where a fresh window goes, or null to centre it on the owner */
     private void openPanel(DetachedPanel panel, Point position, Rectangle screen) {
         panel.widget = new CalibrationDialogWidget(uiContext, tableOrientationConfig);
+        panel.widget.setAutotunePage(autotunePage);
         panel.scroll = new JScrollPane(panel.widget.getViewportPane());
         // its own window, out of reach of the Tuning toolbar's keys
         undoKeys.accept(panel.scroll);
@@ -464,6 +488,10 @@ public final class CalibrationPanelWorkspace {
         boolean fresh = panel.bounds == null;
         if (fresh) {
             panel.bounds = panel.window.getBounds();
+            if (VeAutotunePage.isKey(panel.key.name)) {
+                // the autotuner's page has no natural packed size: room for its table and side column
+                panel.bounds.setSize(1400, 900);
+            }
             panel.bounds.setLocation(position != null ? position
                 : centred(owner == null ? screen : owner.getBounds(), panel.bounds.getSize()));
         }
@@ -471,10 +499,14 @@ public final class CalibrationPanelWorkspace {
         panel.window.setBounds(panel.bounds);
         panel.widget.setActive(true);
         panel.window.show(fresh);
-        if (!fresh && !previewOn()) {
+        if (!fresh && !previewOn() && !VeAutotunePage.isKey(panel.key.name)) {
             // [tag:table_window_fit] A fresh window is packed; a restored one keeps its saved size
             // unless that is taller than its content.
             panel.window.fitHeight(false);
+        }
+        if (VeAutotunePage.isKey(panel.key.name)) {
+            // the autotuner is in the window now: the main view shows the note instead
+            refreshPrimaryAutotune();
         }
     }
 
@@ -484,6 +516,9 @@ public final class CalibrationPanelWorkspace {
 
     /** The name a page goes by: its window title, and the title in its header line. */
     static String panelTitle(IniFileModel ini, String key) {
+        if (VeAutotunePage.isKey(key)) {
+            return VeAutotunePage.NAME;
+        }
         if (ini.getDialogs().containsKey(key)) {
             String title = namedTitle(ini, key);
             if (title != null) {
@@ -617,6 +652,10 @@ public final class CalibrationPanelWorkspace {
         if (panel != null) {
             panel.dispose();
             saveLayout();
+            if (VeAutotunePage.isKey(key.name)) {
+                // the autotuner goes back to the main view
+                refreshPrimaryAutotune();
+            }
         }
     }
 

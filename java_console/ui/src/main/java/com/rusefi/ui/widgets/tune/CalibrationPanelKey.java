@@ -30,6 +30,10 @@ final class CalibrationPanelKey {
         if (ini == null || name == null) {
             return false;
         }
+        // [tag:ve_autotune_page] the autotuner's page detaches into a window like the INI's pages
+        if (VeAutotunePage.isKey(name)) {
+            return !ownContent;
+        }
         if (ownContent) {
             return hasOwnContent(ini.getDialogs().get(name));
         }

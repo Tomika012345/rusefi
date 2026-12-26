@@ -87,6 +87,45 @@ class CalibrationPanelWorkspaceTest {
         });
     }
 
+    /** [tag:ve_autotune_page] The autotune page detaches into a window holding the one autotuner, and comes back. */
+    @Test
+    void autotunePageDetachesAndComesBack() throws Throwable {
+        java.io.InputStream is = CalibrationPanelWorkspaceTest.class.getResourceAsStream("/26october.ini");
+        com.opensr5.ini.RawIniFile content = com.rusefi.ini.reader.IniFileReaderUtil.read(is, "26october.ini");
+        IniFileModel ini = com.rusefi.ini.reader.IniFileReaderUtil.readIniFile(content, "26october.ini",
+            new com.opensr5.ini.IniFileMetaInfoImpl(content));
+        java.io.File msq = new java.io.File(CalibrationPanelWorkspaceTest.class.getResource("/26october.msq").toURI());
+        ConfigurationImage tune = com.rusefi.tune.xml.Msq.readTune(msq.getAbsolutePath()).asImage(ini);
+        SwingUtilities.invokeAndWait(() -> {
+            try (Fixture fixture = new Fixture(ini, new Node())) {
+                fixture.context.setOfflineMode(true);
+                fixture.context.setIniFileModelForOffline(ini);
+                fixture.context.fireConfigImageChanged(tune);
+                VeAutotunePane pane = new VeAutotunePane(fixture.context);
+                fixture.workspace.setAutotunePage(() -> pane);
+                fixture.primary.update(VeAutotunePage.KEY, ini, tune);
+                assertTrue(SwingUtilities.isDescendingFrom(pane, fixture.primary.getContentPane()));
+                JButton detach = fixture.primary.getDetachButtonForTests();
+                assertTrue(detach.isVisible() && SwingUtilities.isDescendingFrom(detach, fixture.primary.getContentPane()),
+                    "the page's header line has the detach button");
+
+                fixture.workspace.detachCurrentPanel();
+                assertEquals(1, fixture.windows.size());
+                FakeWindow window = fixture.windows.get(0);
+                assertEquals(VeAutotunePage.NAME, window.title);
+                assertTrue(SwingUtilities.isDescendingFrom(pane, window.content), "the autotuner is in the window");
+                assertTrue(labelShown(fixture.primary.getContentPane(),
+                    "VE autotune is open in its own window. Close that window to bring it back here.", ""),
+                    "the main view shows the note");
+
+                window.close.run();
+                assertTrue(SwingUtilities.isDescendingFrom(pane, fixture.primary.getContentPane()), "back in the main view");
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+    }
+
     /**
      * [tag:page_title_bar] The page's header line names it on the left: by its title, or by its
      * menu entry when the dialog has none. A detached window names it in its own title bar.
