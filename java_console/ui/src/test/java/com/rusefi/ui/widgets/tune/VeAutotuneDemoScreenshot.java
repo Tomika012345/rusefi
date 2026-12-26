@@ -33,7 +33,7 @@ public class VeAutotuneDemoScreenshot {
         SwingUtilities.invokeAndWait(() -> {
             pane[0].toggleSimulatorForTests();
             find(pane[0], JToggleButton.class, "Start tuning").doClick();
-            find(pane[0], JButton.class, "Lambda delay…").doClick();
+            find(pane[0], JButton.class, "Lambda delay").doClick();
         });
         Thread.sleep(500);
         Window delay = window("Lambda delay");
@@ -65,8 +65,8 @@ public class VeAutotuneDemoScreenshot {
             shot(delay, new File(out, names[i] + ".png"));
         }
         SwingUtilities.invokeAndWait(() -> delay.setVisible(false));
-        String[][] windows = {{"Autofill…", "Autofill", "autofill"}, {"Filters…", "Filters", "filters"},
-            {"Tuning settings…", "Tuning settings", "settings"}, {"Log…", "Log", "log"}};
+        String[][] windows = {{"Autofill", "Autofill", "autofill"}, {"Filters", "Filters", "filters"},
+            {"Tuning settings", "Tuning settings", "settings"}, {"Log", "Log", "log"}};
         for (String[] w : windows) {
             SwingUtilities.invokeAndWait(() -> find(pane[0], JButton.class, w[0]).doClick());
             Thread.sleep(400);
@@ -119,7 +119,7 @@ public class VeAutotuneDemoScreenshot {
     static <T extends Component> T find(Container c, Class<T> type, String text) {
         for (Component k : c.getComponents()) {
             if (type.isInstance(k) && (text == null || (k instanceof AbstractButton && (text.equals(((AbstractButton) k).getText())
-                || text.equals("Log…") && ((AbstractButton) k).getText().startsWith("Log"))))) {
+                || text.equals("Log") && ((AbstractButton) k).getText().startsWith("Log"))))) {
                 return (T) k;
             }
             if (k instanceof Container) {

@@ -56,19 +56,19 @@ public final class VeAutotunePane extends JPanel {
     private final JComboBox<String> tableBox = new JComboBox<>();
     private final JButton tableMenu = new JButton("Table ▾");
     private final JButton revert = new JButton("Revert VE");
-    private final JButton burn = new JButton("Burn to flash…");
+    private final JButton burn = new JButton("Burn to flash");
     /** The simulated engine: no longer on the page, kept for the tests and screenshots */
     private final JToggleButton demo = new JToggleButton("Simulator");
-    private final JButton resetProgress = new JButton("Reset progress…");
+    private final JButton resetProgress = new JButton("Reset progress");
     // mode bar
     private final JComboBox<AutotuneSettings.Preset> presetBox = new JComboBox<>(AutotuneSettings.Preset.values());
     // windows
-    private final JButton autofillButton = new JButton("Autofill…");
+    private final JButton autofillButton = new JButton("Autofill");
     private JTabbedPane settingsWindowTabs;
-    private final JButton filtersButton = new JButton("Filters…");
-    private final JButton settingsButton = new JButton("Tuning settings…");
-    private final JButton delayButton = new JButton("Lambda delay…");
-    private final JButton logButton = new JButton("Log…");
+    private final JButton filtersButton = new JButton("Filters");
+    private final JButton settingsButton = new JButton("Tuning settings");
+    private final JButton delayButton = new JButton("Lambda delay");
+    private final JButton logButton = new JButton("Log");
     private final Map<String, JDialog> windows = new HashMap<>();
     private LambdaDelayWindow delayWindow;
     private int unreadWarnings;
@@ -1690,7 +1690,7 @@ public final class VeAutotunePane extends JPanel {
     /** The Autofill button doubles as the auto-update indicator: a countdown to the next update while it runs. */
     private void refreshAutofillButton() {
         if (autoUpdateOptions == null) {
-            autofillButton.setText("Autofill…");
+            autofillButton.setText("Autofill");
             autofillButton.setForeground(null);
             autofillButton.setToolTipText("Estimates cells without data from the tuned ones");
             return;
@@ -1710,7 +1710,7 @@ public final class VeAutotunePane extends JPanel {
     }
 
     private void refreshLogButton() {
-        logButton.setText(unreadWarnings == 0 ? "Log…" : "Log (" + unreadWarnings + " ⚠)…");
+        logButton.setText(unreadWarnings == 0 ? "Log" : "Log (" + unreadWarnings + " ⚠)");
         logButton.setForeground(unreadWarnings == 0 ? null : new Color(0xe65100)); // [tag:fixed_color] status/data colour with the same meaning in every theme
     }
 

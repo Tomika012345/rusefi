@@ -132,7 +132,7 @@ public class VeAutotunePageScreenshot {
         // the Filters window with the INI's filters in the list
         SwingUtilities.invokeAndWait(() -> {
             for (JButton b : findAll(pane, JButton.class)) {
-                if ("Filters…".equals(b.getText())) {
+                if ("Filters".equals(b.getText())) {
                     b.doClick();
                 }
             }

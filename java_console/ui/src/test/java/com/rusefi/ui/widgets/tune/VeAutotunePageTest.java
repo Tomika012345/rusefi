@@ -161,12 +161,12 @@ class VeAutotunePageTest {
             pane.tick();
             java.util.List<String> texts = new java.util.ArrayList<>();
             collectTexts(pane, texts);
-            assertTrue(texts.contains("Lambda delay…"), texts.toString());
-            for (String t : new String[]{"Autofill…", "Filters…", "Tuning settings…", "Log…"}) {
+            assertTrue(texts.contains("Lambda delay"), texts.toString());
+            for (String t : new String[]{"Autofill", "Filters", "Tuning settings", "Log"}) {
                 assertTrue(texts.contains(t), t);
             }
             for (String t : texts) {
-                if (!t.equals("Lambda delay…")) {
+                if (!t.equals("Lambda delay")) {
                     assertFalse(t.toLowerCase(java.util.Locale.ROOT).contains("delay"), "on the page: " + t);
                 }
             }
@@ -294,13 +294,13 @@ class VeAutotunePageTest {
             context.setOfflineMode(true);
             VeAutotunePane pane = new VeAutotunePane(context);
             pane.toggleSimulatorForTests();
-            assertEquals("Autofill…", pane.autofillButtonTextForTests());
+            assertEquals("Autofill", pane.autofillButtonTextForTests());
             pane.setAutofillAutoUpdate(new com.rusefi.ui.widgets.tune.autotune.Autofill.Options(), true, 300);
             assertTrue(pane.autofillButtonTextForTests().matches("Autofill ⟳ \\d+:\\d\\d"), pane.autofillButtonTextForTests());
             assertTrue(pane.autofillButtonTextForTests().startsWith("Autofill ⟳ 5:") || pane.autofillButtonTextForTests().equals("Autofill ⟳ 4:59"));
             assertEquals(300, pane.autoUpdateSeconds());
             pane.setAutofillAutoUpdate(null, false, 300);
-            assertEquals("Autofill…", pane.autofillButtonTextForTests());
+            assertEquals("Autofill", pane.autofillButtonTextForTests());
 
             JTabbedPane tabs = pane.settingsWindowTabsForTests();
             assertEquals(2, tabs.getTabCount());
@@ -363,7 +363,7 @@ class VeAutotunePageTest {
             VeAutotunePane pane = new VeAutotunePane(context);
             java.util.List<String> texts = new java.util.ArrayList<>();
             collectTexts(pane, texts);
-            assertTrue(texts.contains("Reset progress…"), texts.toString());
+            assertTrue(texts.contains("Reset progress"), texts.toString());
             assertFalse(texts.contains("Simulator"), "the simulator is off the page");
             pane.toggleSimulatorForTests();
             try {

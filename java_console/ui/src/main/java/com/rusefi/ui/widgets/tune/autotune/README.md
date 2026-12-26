@@ -18,22 +18,22 @@ have a blue frame (a corner tab in narrow cells), drifting cells an orange frame
 statistics.
 
 Learned values go to ECU RAM through Tuning's working tune, so Tuning's write mode, undo and autosave apply.
-Nothing is burned to flash unless you press **Burn to flash…**.
+Nothing is burned to flash unless you press **Burn to flash**.
 
 ## The page and its windows
 
 * **The page**: two rows of equal buttons: Start / Pause, Progress and Change (show or hide the cell pie and bar), Table ▾ (reload,
-  backup, backups folder, test write, table info), Revert VE, Burn to flash…, Reset progress… (after a
+  backup, backups folder, test write, table info), Revert VE, Burn to flash, Reset progress (after a
   yes, every cell's samples, weighted hits, confidence, status and auto-lock start again, and the driving-time
   share; VE values, manual locks and the delay table stay); Preset and the window
-  buttons (Autofill…, Filters…, Tuning settings…, Lambda delay…, Log…). The autotuner's status (● LEARNING, why learning is off, alarms) is framed text in the top-right
+  buttons (Autofill, Filters, Tuning settings, Lambda delay, Log). The autotuner's status (● LEARNING, why learning is off, alarms) is framed text in the top-right
   corner. Below: a 12 s mixture chart as wide as the table (the "▾ Mixture graph" button above it hides or shows it; both show / hide states are remembered), with a translucent area per reason learning was off
   and, in its top-right corner, mixture vs target (λ or AFR as the tune's `useLambdaOnInterface` says) and the VE error; the VE table,
   whose toolbar adds Lock, Unlock and Lock tuned to the editor's own tools (Δ, interpolate, smooth, rebin); a
   right-hand column with "What stops learning" (only the reason holding learning back, large on a band in its colour: the blocking formulas by name for the filter list, "· hold-off" while one runs, other active conditions smaller below; "● Learning" when nothing does), then coverage (with a ▾ / ▸ show / hide button for its title; one summary line, the two main risks and a "+N more" button that lists every risk, "Show less" folds them,
   the groups that have cells) and hints when there are any. The
   target table is its own Tuning page.
-* **Filters…**: two parts.
+* **Filters**: two parts.
   * *Conditions*, grouped Engine (cranking / after start, trigger error, fuel cut, overrun), Fuelling (accel
     enrichment, wall wetting, transient) and Sensors (wideband not ready: no lambda reading). Each row: a tick box
     (unticked: it never stops learning, shown as "off" on the page), its hold-off in seconds, and its own
@@ -53,12 +53,12 @@ Nothing is burned to flash unless you press **Burn to flash…**.
   A row that holds stops learning ("Not learning: filter Minimum CLT"); a row in its hold time acts like a hold-off,
   so a condition that is active now is reported first. Settings saved before the formulas get their RPM and mixture
   limits as the two formulas, and lose the old default `clt > 60` (the INI's Minimum CLT does that job).
-* **Tuning settings…**: crediting, correction, averaging, strength, authority (step, total, direction, idle and
+* **Tuning settings**: crediting, correction, averaging, strength, authority (step, total, direction, idle and
   high-load regions), smoothing while learning (with a kernel preview), tuned / auto-lock / drift, lean alarm
   and autofill margins. Presets: Safe first drive (default), Rough-in, Refine, Maintain, Custom. Its second tab,
   Mapping, sets which output channel plays which role, saved per firmware signature.
-* **Lambda delay…**: the delay table, below.
-* **Log…**: what happened and every warning; the button shows unread warnings.
+* **Lambda delay**: the delay table, below.
+* **Log**: what happened and every warning; the button shows unread warnings.
 
 Each window opens next to the console and keeps its state when closed.
 
@@ -91,7 +91,7 @@ delay table are saved per firmware signature and table and load silently on the 
 ## Lambda delay
 
 The learner pairs each lambda reading with the rpm and load from one delay earlier. Everything about that delay is
-in the **Lambda delay…** window: the table on the right (dead time in ms; bold = tested on the car, italic =
+in the **Lambda delay** window: the table on the right (dead time in ms; bold = tested on the car, italic =
 preview or filled; double-click to set cells), Smooth and Back to the generic formula below it, and three ways to
 set it on the left:
 
@@ -126,7 +126,7 @@ check. The prompts and rich margins follow the handoff document. Tuned and locke
 the accepted options on that interval and accepts the result. Switching it on takes Accept; switching it off or
 changing the interval applies at once. Accept is always available: it previews first when needed, fills what it can,
 and starts auto-update even when nothing can be filled yet (Autofill estimates from tuned cells only; the dialog
-says so when there are none), so the updates fill cells by themselves once cells are tuned. While it runs the Autofill… button turns green and counts down to the next
+says so when there are none), so the updates fill cells by themselves once cells are tuned. While it runs the Autofill button turns green and counts down to the next
 update ("Autofill ⟳ 1:57"; the tooltip has the interval and the last update). It stops when the session changes.
 
 The lambda delay table (and the smoothing kernel preview) use the app's table colours from
