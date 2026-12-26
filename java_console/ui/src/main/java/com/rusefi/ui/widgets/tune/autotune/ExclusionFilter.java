@@ -15,17 +15,13 @@ public final class ExclusionFilter {
         NO_DATA("No live data", 0, AutotunePalette.muted()),
         CRANKING("Cranking / after start", 3, new Color(0x8d6e63)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         WIDEBAND("Wideband not ready", 1, AutotunePalette.muted()),
-        RPM_HIGH("RPM above range", 0.5, new Color(0xba68c8)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         TRIGGER_ERROR("Trigger error", 1, new Color(0xb71c1c)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         FUEL_CUT("Fuel cut", 0.3, new Color(0x5c6bc0)), // [tag:fixed_color] status/data colour with the same meaning in every theme
-        LAUNCH("Launch", 1, new Color(0xff7043)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         ACCEL_ENRICH("Accel enrichment", 0.5, new Color(0xffb74d)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         WALL_WETTING("Wall wetting", 0.5, new Color(0xffcc80)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         TRANSIENT("Transient", 0.5, new Color(0xfff176)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         OVERRUN("Overrun", 0.5, new Color(0x4fc3f7)), // [tag:fixed_color] status/data colour with the same meaning in every theme
-        LAMBDA_RANGE("Mixture out of range", 0.5, new Color(0xe57373)), // [tag:fixed_color] status/data colour with the same meaning in every theme
-        CUSTOM("Custom filter", 0, new Color(0xa1887f)), // [tag:fixed_color] status/data colour with the same meaning in every theme
-        INI_FILTER("INI filter", 0, new Color(0xbcaaa4)), // [tag:fixed_color] status/data colour with the same meaning in every theme
+        FILTER("Filter list", 0, new Color(0xa1887f)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         DELAY_STEP("Lambda delay step", 0.2, new Color(0x4db6ac)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         PAUSED("Paused", 0, AutotunePalette.border());
 
@@ -57,6 +53,18 @@ public final class ExclusionFilter {
     private double runningSince = Double.NaN;
     private boolean sawCranking;
     private final double[] customBlockedUntil = new double[64];
+    private double rpmBlockedUntil, mixtureBlockedUntil;
+    private final List<String> blocking = new java.util.ArrayList<>();
+    private boolean listHeld;
+
+    /** Notes a filter-list row; true when it holds now. */
+    private boolean track(String name, boolean holdsNow, boolean inHold) {
+        if (holdsNow || inHold) {
+            blocking.add(name);
+        }
+        listHeld |= !holdsNow && inHold;
+        return holdsNow;
+    }
 
     public void reset() {
         blockedUntil = Double.NEGATIVE_INFINITY;
@@ -66,6 +74,13 @@ public final class ExclusionFilter {
         runningSince = Double.NaN;
         sawCranking = false;
         java.util.Arrays.fill(customBlockedUntil, Double.NEGATIVE_INFINITY);
+        rpmBlockedUntil = mixtureBlockedUntil = Double.NEGATIVE_INFINITY;
+        blocking.clear();
+    }
+
+    /** Names of the filter-list rows that block the latest sample (or still hold it off). */
+    public List<String> blockingFilters() {
+        return blocking;
     }
 
     public ExclusionFilter() {
@@ -102,15 +117,10 @@ public final class ExclusionFilter {
             } else if (sawCranking && !Double.isFinite(runningSince)) {
                 runningSince = t;
             }
-            // the learning window is "RPM from crankingRpm to rpmMax"
-            if (rpm > st.rpmMax) {
-                activeNow.add(Reason.RPM_HIGH);
-            }
         }
-        if (!Double.isFinite(lambda) || lambda < st.lambdaMin) {
+        // a mixture outside the valid range is the filter list's Mixture row
+        if (!Double.isFinite(lambda) || lambda <= 0) {
             activeNow.add(Reason.WIDEBAND);
-        } else if (lambda > st.lambdaMax) {
-            activeNow.add(Reason.LAMBDA_RANGE);
         }
         double errors = s.get(Roles.Role.TRIGGER_ERROR);
         if (Double.isFinite(errors) && Double.isFinite(prevTriggerErrors) && errors != prevTriggerErrors) {
@@ -126,9 +136,6 @@ public final class ExclusionFilter {
             activeNow.add(Reason.FUEL_CUT);
         }
 
-        if (s.get(Roles.Role.LAUNCH) > 0.5) {
-            activeNow.add(Reason.LAUNCH);
-        }
         double accel = s.get(Roles.Role.ACCEL_ENRICH);
         if (Double.isFinite(accel) && Math.abs(accel) > 1e-6) {
             activeNow.add(Reason.ACCEL_ENRICH);
@@ -150,17 +157,34 @@ public final class ExclusionFilter {
             activeNow.add(Reason.OVERRUN);
         }
 
+        // the filter list [tag:filter_list]: a row that holds is active; one in its own hold time acts like a hold-off
+        blocking.clear();
+        boolean listActive = false;
+        listHeld = false;
+        if (st.rpmFilterEnabled && Double.isFinite(rpm)) {
+            boolean out = rpm < st.crankingRpm || rpm > st.rpmMax;
+            rpmBlockedUntil = out ? t + st.rpmFilterHold : rpmBlockedUntil;
+            listActive |= track("RPM", out, t < rpmBlockedUntil);
+        }
+        // a fuel cut reads lean by design; the cut has its own wait [tag:fuel_cut_exhaust_wait]
+        if (st.mixtureFilterEnabled && Double.isFinite(lambda) && lambda > 0 && !activeNow.contains(Reason.FUEL_CUT)) {
+            boolean out = lambda < st.lambdaMin || lambda > st.lambdaMax;
+            mixtureBlockedUntil = out ? t + st.mixtureFilterHold : mixtureBlockedUntil;
+            listActive |= track("Mixture", out, t < mixtureBlockedUntil);
+        }
         for (int i = 0; i < st.customFilters.size() && i < customBlockedUntil.length; i++) {
             CustomFilter f = st.customFilters.get(i);
             if (!f.enabled) {
                 continue;
             }
-            if (!f.allows(s)) {
+            boolean out = !f.allows(s);
+            if (out) {
                 customBlockedUntil[i] = t + f.holdSeconds;
-                activeNow.add(Reason.CUSTOM);
-            } else if (t < customBlockedUntil[i]) {
-                activeNow.add(Reason.CUSTOM);
             }
+            listActive |= track(f.name, out, t < customBlockedUntil[i]);
+        }
+        if (listActive) {
+            activeNow.add(Reason.FILTER);
         }
         if (extras != null) {
             for (Extra e : extras) {
@@ -197,7 +221,7 @@ public final class ExclusionFilter {
             return heldReason;
         }
         heldReason = null;
-        return null;
+        return listHeld ? Reason.FILTER : null;
     }
 
     private static double rate(double now, double before, double dt) {

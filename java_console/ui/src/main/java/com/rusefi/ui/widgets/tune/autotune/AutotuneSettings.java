@@ -117,13 +117,32 @@ public final class AutotuneSettings {
     public double rpmMax = 9000;       // learning RPM to (above: RPM above range)
     public double lambdaMin = 0.6;
     public double lambdaMax = 1.6;
+    /** Filter list, built-in rows: RPM from crankingRpm to rpmMax, mixture from lambdaMin to lambdaMax [tag:filter_list] */
+    public boolean rpmFilterEnabled = true;
+    public double rpmFilterHold = 0.5;
+    public boolean mixtureFilterEnabled = true;
+    public double mixtureFilterHold = 0.5;
+    /** "RPM" / "Mixture" to the INI filters folded into that built-in row (not saved; set when the INI opens) */
+    public final transient java.util.Map<String, String> mergedIniFilters = new java.util.LinkedHashMap<>();
+    /** The INI filters' on/off, value and hold, by name: the INI rows are rebuilt from the INI on open */
+    public final java.util.Map<String, double[]> iniFilterOverrides = new java.util.LinkedHashMap<>();
     public double tpsRateMax = 40;      // %/s
     public double mapRateMax = 60;      // kPa/s
     public double rpmRateMax = 1000;    // rpm/s
     public double overrunTpsMax = 1;
     public double overrunRpmMin = 1500;
     public final Map<ExclusionFilter.Reason, Double> holdOffSeconds = new EnumMap<>(ExclusionFilter.Reason.class);
+    /** The filter list below the two built-in rows: the INI's filters, then the user's own */
     public final List<CustomFilter> customFilters = new ArrayList<>();
+
+    /** Remembers the INI rows' state, so it survives the next open of the INI. */
+    public void syncIniOverrides() {
+        for (CustomFilter f : customFilters) {
+            if (f.source == CustomFilter.Source.INI) {
+                iniFilterOverrides.put(f.name, new double[]{f.enabled ? 1 : 0, f.value(), f.holdSeconds});
+            }
+        }
+    }
     /** Conditions switched off in Filters: they never stop learning and start no hold-off. */
     public final java.util.EnumSet<ExclusionFilter.Reason> disabledConditions = java.util.EnumSet.noneOf(ExclusionFilter.Reason.class);
     /** Steadiness weighting: samples taken while RPM/load move get less weight */
@@ -158,7 +177,7 @@ public final class AutotuneSettings {
         for (ExclusionFilter.Reason reason : ExclusionFilter.Reason.values()) {
             holdOffSeconds.put(reason, reason.defaultHoldOff);
         }
-        customFilters.add(CustomFilter.parse("clt > 60", CustomFilter.Mode.REQUIRE, 0));
+        // warm-up comes from the INI's own filters (Minimum CLT); add clt > 60 yourself without one
     }
 
     public static AutotuneSettings of(Preset preset) {
@@ -234,6 +253,12 @@ public final class AutotuneSettings {
         c.holdOffSeconds.putAll(holdOffSeconds);
         c.disabledConditions.clear();
         c.disabledConditions.addAll(disabledConditions);
+        c.mergedIniFilters.clear();
+        c.mergedIniFilters.putAll(mergedIniFilters);
+        c.iniFilterOverrides.clear();
+        for (java.util.Map.Entry<String, double[]> e : iniFilterOverrides.entrySet()) {
+            c.iniFilterOverrides.put(e.getKey(), e.getValue().clone());
+        }
         c.customFilters.clear();
         for (CustomFilter f : customFilters) {
             c.customFilters.add(f.copy());

@@ -34,14 +34,21 @@ Nothing is burned to flash unless you press **Burn to flash…**.
   right-hand column with the learning-condition lights, then coverage (one summary line, the two main risks,
   the groups that have cells) and hints when there are any. The
   target table is its own Tuning page.
-* **Filters…**: one column. *Conditions* in two columns (Engine | Fuelling, Mixture, Filters), each a tick box
-  (unticked: it never stops learning, shown as "off" on the page) and its hold-off in seconds. *Thresholds*: RPM
-  from/to (below: cranking, above: RPM above range), valid mixture from/to in λ or AFR as the tune shows mixture,
-  TPS / MAP / RPM change max (faster: transient) and the overrun TPS and RPM. Then custom filters such as
-  `clt > 60` (require or block, with a hold time), and the INI's own VeAnalyze filters when it has any. After a
-  fuel cut learning also waits one lambda delay at that point (dead time + 3 × lag) for the air in the exhaust to
-  pass the sensor, by time, not by lambda, so a far-off table cannot block it. Warm-up is a custom filter
-  (`clt > 60`, the default); there is no shift condition.
+* **Filters…**: one column. *Conditions* (Engine: cranking / after start, trigger error, fuel cut, overrun |
+  Fuelling: accel enrichment, wall wetting, transient | Sensors: wideband not ready), each a tick box (unticked:
+  it never stops learning, shown as "off" on the page) and its hold-off in seconds. *Thresholds*: TPS / MAP / RPM
+  change max (faster: transient) and the overrun TPS and RPM. The *filter list* [tag:filter_list]: one table of
+  rows, each with on/off, what stops learning, mode, its own hold time, source and a live Pass / Blocked:
+  * RPM (built-in): outside "from to" rpm. Its "from" is also the cranking threshold. The INI's filters on the
+    RPM channel (Minimum RPM, Low RPM) are folded into this row (source "Built-in + INI").
+  * Mixture (built-in): outside "from to", in λ or AFR as the tune's `useLambdaOnInterface` says (stored as λ).
+    The INI's filters on the lambda channel fold in here too. It does not arm during a fuel cut, which reads lean
+    by design and has its own wait (dead time + 3 × lag at that point, by time, so a far-off table cannot block it).
+  * The INI's other VeAnalyze filters (`channel op value`, `&` for flag bits): their value is editable where the INI
+    allows it; on/off, value and hold are kept by name and the rows rebuilt from the INI on open.
+  * Your own filters such as `clt > 60` or `rpm > 1500 && tps < 80` (require or block), added and removed here.
+  A row that holds stops learning ("Not learning: filter Minimum CLT"); a row in its hold time acts like a hold-off,
+  so a condition that is active now is reported first. Warm-up is the INI's Minimum CLT filter, or `clt > 60`.
 * **Tuning settings…**: crediting, correction, averaging, strength, authority (step, total, direction, idle and
   high-load regions), smoothing while learning (with a kernel preview), tuned / auto-lock / drift, lean alarm
   and autofill margins. Presets: Safe first drive (default), Rough-in, Refine, Maintain, Custom. Its second tab,

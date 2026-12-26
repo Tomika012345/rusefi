@@ -17,7 +17,10 @@ import java.util.regex.Pattern;
 public final class CustomFilter {
     public enum Mode {REQUIRE, BLOCK}
 
-    private static final Pattern TERM = Pattern.compile("\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*(<=|>=|==|!=|<|>|=)\\s*(-?[0-9]+(?:\\.[0-9]+)?)\\s*");
+    /** USER: typed in the filter list; INI: one of the INI's VeAnalyze filters, rebuilt from the INI on open */
+    public enum Source {USER, INI}
+
+    private static final Pattern TERM = Pattern.compile("\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*(<=|>=|==|!=|<|>|=|&)\\s*(-?[0-9]+(?:\\.[0-9]+)?)\\s*");
 
     static final class Term {
         final String name;
@@ -42,6 +45,7 @@ public final class CustomFilter {
                 case "=":
                 case "==": return v == value;
                 case "!=": return v != value;
+                case "&": return ((long) v & (long) value) != 0;
                 default: return false;
             }
         }
@@ -51,6 +55,11 @@ public final class CustomFilter {
     public final Mode mode;
     public final double holdSeconds;
     public boolean enabled = true;
+    /** Shown in the filter list; the expression for user filters */
+    public String name;
+    public Source source = Source.USER;
+    /** INI filters: whether the INI lets the user change the value */
+    public boolean valueEditable = true;
     final List<Term> terms;
 
     private CustomFilter(String expression, Mode mode, double holdSeconds, List<Term> terms) {
@@ -58,6 +67,7 @@ public final class CustomFilter {
         this.mode = mode;
         this.holdSeconds = holdSeconds;
         this.terms = terms;
+        this.name = expression;
     }
 
     /** @throws IllegalArgumentException with a readable message when the expression cannot be parsed */
@@ -79,7 +89,48 @@ public final class CustomFilter {
     CustomFilter copy() {
         CustomFilter c = new CustomFilter(expression, mode, holdSeconds, terms);
         c.enabled = enabled;
+        c.name = name;
+        c.source = source;
+        c.valueEditable = valueEditable;
         return c;
+    }
+
+    /** The same filter with another hold time. */
+    public CustomFilter withHold(double seconds) {
+        CustomFilter c = parse(expression, mode, seconds);
+        c.enabled = enabled;
+        c.name = name;
+        c.source = source;
+        c.valueEditable = valueEditable;
+        return c;
+    }
+
+    /**
+     * One of the INI's VeAnalyze filters, {@code channel op value}: no learning while it holds
+     * (a channel the ECU does not report never blocks).
+     */
+    public static CustomFilter ini(String name, String channel, String op, double value, boolean editable, double hold) {
+        CustomFilter c = parse(channel + " " + op.trim() + " " + number(value), Mode.BLOCK, hold);
+        c.name = name;
+        c.source = Source.INI;
+        c.valueEditable = editable;
+        return c;
+    }
+
+    /** An INI filter with a new value (same channel and operator). */
+    public CustomFilter withValue(double value) {
+        Term t = terms.get(0);
+        CustomFilter c = ini(name, t.name, t.op, value, valueEditable, holdSeconds);
+        c.enabled = enabled;
+        return c;
+    }
+
+    public double value() {
+        return terms.get(0).value;
+    }
+
+    static String number(double v) {
+        return v == Math.rint(v) ? Long.toString((long) v) : Double.toString(v);
     }
 
     /** Names that are neither a known role nor one of the channels; empty when the filter can run. */

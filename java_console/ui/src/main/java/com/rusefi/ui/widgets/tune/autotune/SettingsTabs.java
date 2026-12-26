@@ -186,27 +186,52 @@ final class SettingsTabs {
         }
     }
 
-    /** Hold-offs, thresholds, custom filters and the INI's own VeAnalyze filters. */
+    /** Conditions with hold-offs, rate thresholds, and the filter list with a hold time per row. */
     static final class FiltersTab extends JPanel {
+        static final double STOICH = 14.7;
         private final SettingsForm form = new SettingsForm();
         private final Map<ExclusionFilter.Reason, JSpinner> hold = new java.util.EnumMap<>(ExclusionFilter.Reason.class);
         private final Map<ExclusionFilter.Reason, JCheckBox> enabled = new java.util.EnumMap<>(ExclusionFilter.Reason.class);
-        private final List<CustomFilter> custom = new ArrayList<>();
-        private final CustomModel customModel = new CustomModel();
-        private final JLabel customStatus = new JLabel(" ");
-        private final JPanel iniPanel = new JPanel(new GridLayout(0, 4, 10, 2));
+        private final List<Row> rows = new ArrayList<>();
+        private final FilterModel model = new FilterModel();
+        private final JTable table = new JTable(model);
+        private final JLabel status = new JLabel(" ");
         private AutotuneSettings working = new AutotuneSettings();
         private Roles roles = new Roles();
         private Set<String> channels = java.util.Collections.emptySet();
+        private Map<String, Double> live = java.util.Collections.emptyMap();
+        private boolean afr;
 
         /** Conditions in groups, shown in two columns: engine on the left, the rest on the right. */
         private static final Object[][] GROUPS = {
-            {"Engine", ExclusionFilter.Reason.CRANKING, ExclusionFilter.Reason.RPM_HIGH, ExclusionFilter.Reason.TRIGGER_ERROR,
-                ExclusionFilter.Reason.LAUNCH, ExclusionFilter.Reason.FUEL_CUT, ExclusionFilter.Reason.OVERRUN},
+            {"Engine", ExclusionFilter.Reason.CRANKING, ExclusionFilter.Reason.TRIGGER_ERROR,
+                ExclusionFilter.Reason.FUEL_CUT, ExclusionFilter.Reason.OVERRUN},
             {"Fuelling", ExclusionFilter.Reason.ACCEL_ENRICH, ExclusionFilter.Reason.WALL_WETTING, ExclusionFilter.Reason.TRANSIENT},
-            {"Mixture", ExclusionFilter.Reason.WIDEBAND, ExclusionFilter.Reason.LAMBDA_RANGE},
-            {"Filters", ExclusionFilter.Reason.CUSTOM, ExclusionFilter.Reason.INI_FILTER},
+            {"Sensors", ExclusionFilter.Reason.WIDEBAND},
         };
+
+        /** One row of the filter list: the RPM or mixture range, or a filter (INI or the user's). */
+        static final class Row {
+            enum Kind {RPM, MIXTURE, FILTER}
+
+            final Kind kind;
+            boolean on = true;
+            double lo, hi, holdSeconds;
+            CustomFilter filter;
+            String merged;
+
+            Row(Kind kind) {
+                this.kind = kind;
+            }
+
+            String name() {
+                return kind == Kind.RPM ? "RPM" : kind == Kind.MIXTURE ? "Mixture" : filter.name;
+            }
+
+            String source() {
+                return kind != Kind.FILTER ? "Built-in" : filter.source == CustomFilter.Source.INI ? "INI" : "Yours";
+            }
+        }
 
         FiltersTab(Consumer<AutotuneSettings> apply) {
             super(new BorderLayout(6, 6));
@@ -229,10 +254,10 @@ final class SettingsTabs {
                 for (int i = 1; i < group.length; i++) {
                     ExclusionFilter.Reason r = (ExclusionFilter.Reason) group[i];
                     JCheckBox on = new JCheckBox(r.label, true);
-                    on.setToolTipText("Unticked: " + r.label.toLowerCase(java.util.Locale.ROOT) + " never stops learning");
+                    on.setToolTipText("Unticked: " + r.label.toLowerCase(Locale.ROOT) + " never stops learning");
                     JSpinner sp = new JSpinner(new SpinnerNumberModel(0.0, 0.0, 30.0, 0.1));
                     ((JSpinner.DefaultEditor) sp.getEditor()).getTextField().setColumns(3);
-                    sp.setToolTipText("Hold-off after " + r.label.toLowerCase(java.util.Locale.ROOT) + " clears");
+                    sp.setToolTipText("Hold-off after " + r.label.toLowerCase(Locale.ROOT) + " clears");
                     on.addActionListener(e -> sp.setEnabled(on.isSelected()));
                     enabled.put(r, on);
                     hold.put(r, sp);
@@ -266,56 +291,62 @@ final class SettingsTabs {
             conditions.add(right);
 
             form.section("Thresholds")
-                .range("RPM", "crankingRpm", "rpmMax", 0, 20000, 50,
-                    "Below: cranking; above: RPM above range")
-                .mixtureRange("Valid mixture", "lambdaMin", "lambdaMax",
-                    "Below: wideband not ready; above: mixture out of range")
                 .number("TPS change max %/s", "tpsRateMax", 1, 1000, 1, "Faster: transient")
                 .number("MAP change max kPa/s", "mapRateMax", 1, 2000, 1, "Faster: transient")
                 .number("RPM change max rpm/s", "rpmRateMax", 10, 20000, 10, "Faster: transient")
                 .number("Overrun: TPS at most %", "overrunTpsMax", 0, 20, 0.5, null)
                 .number("Overrun: RPM from", "overrunRpmMin", 0, 8000, 50, null);
 
-            JTable table = new JTable(customModel);
             table.setFillsViewportHeight(true);
-            table.getColumnModel().getColumn(1).setCellEditor(new DefaultCellEditor(new JComboBox<>(CustomFilter.Mode.values())));
-            JPanel customPanel = new JPanel(new BorderLayout(4, 4));
-            customPanel.setBorder(BorderFactory.createTitledBorder("Custom filters (e.g. clt > 60, rpm > 1500 && tps < 80)"));
-            customPanel.add(new JScrollPane(table));
-            JPanel customButtons = new JPanel(new FlowLayout(FlowLayout.LEADING));
-            JButton add = new JButton("Add");
+            table.setRowHeight(22);
+            table.getColumnModel().getColumn(COL_MODE).setCellEditor(
+                new DefaultCellEditor(new JComboBox<>(CustomFilter.Mode.values())));
+            int[] widths = {34, 130, 200, 70, 60, 110, 140};
+            for (int i = 0; i < widths.length; i++) {
+                table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
+            }
+            table.setPreferredScrollableViewportSize(new Dimension(760, table.getRowHeight() * 8));
+            JPanel list = new JPanel(new BorderLayout(4, 4));
+            list.setBorder(BorderFactory.createTitledBorder(
+                "Filter list · ticked rows stop learning while their condition holds, plus their hold time"));
+            list.add(new JScrollPane(table));
+            JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEADING));
+            JButton add = new JButton("Add…");
             JButton remove = new JButton("Remove");
-            customButtons.add(add);
-            customButtons.add(remove);
-            customButtons.add(customStatus);
-            customPanel.add(customButtons, BorderLayout.SOUTH);
+            buttons.add(add);
+            buttons.add(remove);
+            buttons.add(status);
+            list.add(buttons, BorderLayout.SOUTH);
+            add.setToolTipText("Add your own filter, e.g. clt > 60 or rpm > 1500 && tps < 80");
+            remove.setToolTipText("Remove one of your own filters; built-in and INI rows can only be switched off");
             add.addActionListener(e -> {
-                String expr = JOptionPane.showInputDialog(this, "Expression (names: role aliases like clt, rpm, tps, map, iat, vss, gear, or channel names)", "clt > 60");
+                String expr = JOptionPane.showInputDialog(this,
+                    "Expression (names: role aliases like clt, rpm, tps, map, iat, vss, gear, or channel names)", "clt > 60");
                 if (expr == null) {
                     return;
                 }
                 try {
-                    custom.add(CustomFilter.parse(expr, CustomFilter.Mode.REQUIRE, 0));
-                    customModel.fireTableDataChanged();
-                    validateCustom();
+                    Row r = new Row(Row.Kind.FILTER);
+                    r.filter = CustomFilter.parse(expr, CustomFilter.Mode.REQUIRE, 0);
+                    rows.add(r);
+                    model.fireTableDataChanged();
+                    validateRows();
                 } catch (IllegalArgumentException ex) {
                     JOptionPane.showMessageDialog(this, ex.getMessage());
                 }
             });
             remove.addActionListener(e -> {
                 int row = table.getSelectedRow();
-                if (row >= 0) {
-                    custom.remove(row);
-                    customModel.fireTableDataChanged();
-                    validateCustom();
+                if (row >= 0 && rows.get(row).kind == Row.Kind.FILTER && rows.get(row).filter.source == CustomFilter.Source.USER) {
+                    rows.remove(row);
+                    model.fireTableDataChanged();
+                    validateRows();
                 }
             });
-            iniPanel.setBorder(BorderFactory.createTitledBorder("INI VeAnalyze filters"));
-            iniPanel.setVisible(false); // shown when the INI has filters of its own
-            table.setPreferredScrollableViewportSize(new Dimension(400, table.getRowHeight() * 4));
+
             JPanel column = new JPanel();
             column.setLayout(new BoxLayout(column, BoxLayout.Y_AXIS));
-            for (JComponent c : new JComponent[]{conditions, form, customPanel, iniPanel}) {
+            for (JComponent c : new JComponent[]{conditions, form, list}) {
                 c.setAlignmentX(LEFT_ALIGNMENT);
                 column.add(c);
                 column.add(Box.createVerticalStrut(6));
@@ -332,34 +363,68 @@ final class SettingsTabs {
             bottom.add(applyButton);
             add(bottom, BorderLayout.SOUTH);
             applyButton.addActionListener(e -> {
-                form.write(working);
-                for (Map.Entry<ExclusionFilter.Reason, JSpinner> en : hold.entrySet()) {
-                    working.holdOffSeconds.put(en.getKey(), ((Number) en.getValue().getValue()).doubleValue());
-                }
-                working.disabledConditions.clear();
-                for (Map.Entry<ExclusionFilter.Reason, JCheckBox> en : enabled.entrySet()) {
-                    if (!en.getValue().isSelected()) {
-                        working.disabledConditions.add(en.getKey());
-                    }
-                }
-                working.customFilters.clear();
-                for (CustomFilter f : custom) {
-                    working.customFilters.add(f.copy());
-                }
+                write(working);
                 apply.accept(working.copy());
             });
         }
 
-        JPanel iniPanel() {
-            return iniPanel;
+        /** The form, the condition switches and the filter list into s. */
+        void write(AutotuneSettings s) {
+            if (table.isEditing()) {
+                table.getCellEditor().stopCellEditing();
+            }
+            form.write(s);
+            for (Map.Entry<ExclusionFilter.Reason, JSpinner> en : hold.entrySet()) {
+                s.holdOffSeconds.put(en.getKey(), ((Number) en.getValue().getValue()).doubleValue());
+            }
+            s.disabledConditions.clear();
+            for (Map.Entry<ExclusionFilter.Reason, JCheckBox> en : enabled.entrySet()) {
+                if (!en.getValue().isSelected()) {
+                    s.disabledConditions.add(en.getKey());
+                }
+            }
+            s.customFilters.clear();
+            for (Row r : rows) {
+                switch (r.kind) {
+                    case RPM:
+                        s.rpmFilterEnabled = r.on;
+                        s.crankingRpm = r.lo;
+                        s.rpmMax = r.hi;
+                        s.rpmFilterHold = r.holdSeconds;
+                        break;
+                    case MIXTURE:
+                        s.mixtureFilterEnabled = r.on;
+                        s.lambdaMin = r.lo;
+                        s.lambdaMax = r.hi;
+                        s.mixtureFilterHold = r.holdSeconds;
+                        break;
+                    default:
+                        s.customFilters.add(r.filter.copy());
+                }
+            }
+            s.syncIniOverrides();
         }
 
         void setAfrDisplay(boolean afr) {
-            form.setAfrDisplay(afr);
+            if (this.afr != afr) {
+                this.afr = afr;
+                model.fireTableDataChanged();
+            }
         }
 
         void writeForTests(AutotuneSettings s) {
-            form.write(s);
+            write(s);
+        }
+
+        JTable tableForTests() {
+            return table;
+        }
+
+        void live(Map<String, Double> frame) {
+            live = frame == null ? java.util.Collections.emptyMap() : frame;
+            if (model.getRowCount() > 0) {
+                model.fireTableRowsUpdated(0, model.getRowCount() - 1);
+            }
         }
 
         void load(AutotuneSettings s, Roles roles, Set<String> channels) {
@@ -373,31 +438,94 @@ final class SettingsTabs {
                 enabled.get(en.getKey()).setSelected(on);
                 en.getValue().setEnabled(on);
             }
-            custom.clear();
+            rows.clear();
+            Row rpm = new Row(Row.Kind.RPM);
+            rpm.on = working.rpmFilterEnabled;
+            rpm.lo = working.crankingRpm;
+            rpm.hi = working.rpmMax;
+            rpm.holdSeconds = working.rpmFilterHold;
+            rows.add(rpm);
+            Row mix = new Row(Row.Kind.MIXTURE);
+            mix.on = working.mixtureFilterEnabled;
+            mix.lo = working.lambdaMin;
+            mix.hi = working.lambdaMax;
+            mix.holdSeconds = working.mixtureFilterHold;
+            rows.add(mix);
+            // INI filters on the RPM or lambda channel are part of these rows
+            rpm.merged = working.mergedIniFilters.get("RPM");
+            mix.merged = working.mergedIniFilters.get("Mixture");
+            // the INI's rows first, then the user's
             for (CustomFilter f : working.customFilters) {
-                custom.add(f.copy());
-            }
-            customModel.fireTableDataChanged();
-            validateCustom();
-        }
-
-        private void validateCustom() {
-            StringBuilder sb = new StringBuilder();
-            for (CustomFilter f : custom) {
-                List<String> unknown = f.unknownNames(roles, channels);
-                if (!unknown.isEmpty()) {
-                    sb.append(f.expression).append(": unknown ").append(String.join(", ", unknown)).append("  ");
+                if (f.source == CustomFilter.Source.INI) {
+                    Row r = new Row(Row.Kind.FILTER);
+                    r.filter = f.copy();
+                    rows.add(r);
                 }
             }
-            customStatus.setText(sb.length() == 0 ? "All names found in the INI" : sb.toString());
-            customStatus.setForeground(sb.length() == 0 ? new Color(0x2e7d32) : new Color(0xc62828)); // [tag:fixed_color] status/data colour with the same meaning in every theme
+            for (CustomFilter f : working.customFilters) {
+                if (f.source == CustomFilter.Source.USER) {
+                    Row r = new Row(Row.Kind.FILTER);
+                    r.filter = f.copy();
+                    rows.add(r);
+                }
+            }
+            model.fireTableDataChanged();
+            validateRows();
         }
 
-        private final class CustomModel extends AbstractTableModel {
-            final String[] cols = {"Expression", "Mode", "Hold (s)", "On"};
+        private void validateRows() {
+            StringBuilder sb = new StringBuilder();
+            for (Row r : rows) {
+                if (r.kind != Row.Kind.FILTER || r.filter.source != CustomFilter.Source.USER) {
+                    continue;
+                }
+                List<String> unknown = r.filter.unknownNames(roles, channels);
+                if (!unknown.isEmpty()) {
+                    sb.append(r.filter.expression).append(": unknown ").append(String.join(", ", unknown)).append("  ");
+                }
+            }
+            status.setText(sb.length() == 0 ? "All names found in the INI" : sb.toString());
+            status.setForeground(sb.length() == 0 ? new Color(0x2e7d32) : new Color(0xc62828)); // [tag:fixed_color] status/data colour with the same meaning in every theme
+        }
+
+        private void error(String text) {
+            status.setText(text);
+            status.setForeground(new Color(0xc62828)); // [tag:fixed_color] status/data colour with the same meaning in every theme
+        }
+
+        static final int COL_ON = 0, COL_NAME = 1, COL_CONDITION = 2, COL_MODE = 3, COL_HOLD = 4, COL_SOURCE = 5, COL_LIVE = 6;
+
+        private String rangeText(Row r) {
+            if (r.kind == Row.Kind.RPM) {
+                return String.format(Locale.ROOT, "outside %.0f to %.0f rpm", r.lo, r.hi);
+            }
+            double k = afr ? STOICH : 1;
+            return String.format(Locale.ROOT, afr ? "outside %.1f to %.1f AFR" : "outside %.2f to %.2f λ", r.lo * k, r.hi * k);
+        }
+
+        private String liveText(Row r) {
+            if (live.isEmpty()) {
+                return "";
+            }
+            Sample s = new Sample(0, live, roles);
+            if (r.kind == Row.Kind.RPM || r.kind == Row.Kind.MIXTURE) {
+                double v = r.kind == Row.Kind.RPM ? s.rpm() : s.lambda();
+                if (!Double.isFinite(v)) {
+                    return "No data";
+                }
+                boolean in = v >= r.lo && v <= r.hi;
+                String shown = r.kind == Row.Kind.RPM ? String.format(Locale.ROOT, "%.0f", v)
+                    : String.format(Locale.ROOT, afr ? "%.1f" : "%.3f", v * (afr ? STOICH : 1));
+                return shown + "  " + (in ? "Pass" : "Blocked");
+            }
+            return r.filter.allows(s) ? "Pass" : "Blocked";
+        }
+
+        private final class FilterModel extends AbstractTableModel {
+            final String[] cols = {"On", "Filter", "Stops learning when", "Mode", "Hold (s)", "Source", "Live"};
 
             public int getRowCount() {
-                return custom.size();
+                return rows.size();
             }
 
             public int getColumnCount() {
@@ -409,41 +537,113 @@ final class SettingsTabs {
             }
 
             public Class<?> getColumnClass(int c) {
-                return c == 3 ? Boolean.class : c == 2 ? Double.class : Object.class;
+                return c == COL_ON ? Boolean.class : c == COL_HOLD ? Double.class : Object.class;
             }
 
             public boolean isCellEditable(int r, int c) {
-                return true;
+                Row row = rows.get(r);
+                switch (c) {
+                    case COL_ON:
+                    case COL_HOLD:
+                        return true;
+                    case COL_CONDITION:
+                        return row.kind != Row.Kind.FILTER || row.filter.source == CustomFilter.Source.USER || row.filter.valueEditable;
+                    case COL_MODE:
+                        return row.kind == Row.Kind.FILTER && row.filter.source == CustomFilter.Source.USER;
+                    default:
+                        return false;
+                }
             }
 
             public Object getValueAt(int r, int c) {
-                CustomFilter f = custom.get(r);
+                Row row = rows.get(r);
                 switch (c) {
-                    case 0: return f.expression;
-                    case 1: return f.mode;
-                    case 2: return f.holdSeconds;
-                    default: return f.enabled;
+                    case COL_ON: return row.kind == Row.Kind.FILTER ? row.filter.enabled : row.on;
+                    case COL_NAME: return row.kind == Row.Kind.MIXTURE ? (afr ? "Mixture (AFR)" : "Mixture (λ)") : row.name();
+                    case COL_CONDITION:
+                        if (row.kind != Row.Kind.FILTER) {
+                            return rangeText(row);
+                        }
+                        return row.filter.mode == CustomFilter.Mode.REQUIRE ? "not " + row.filter.expression : row.filter.expression;
+                    case COL_MODE:
+                        return row.kind == Row.Kind.FILTER ? row.filter.mode : "Range";
+                    case COL_HOLD: return row.kind == Row.Kind.FILTER ? row.filter.holdSeconds : row.holdSeconds;
+                    case COL_SOURCE: return row.source() + (row.merged == null ? "" : " + INI");
+                    default: return liveText(row);
                 }
             }
 
             public void setValueAt(Object v, int r, int c) {
-                CustomFilter f = custom.get(r);
+                Row row = rows.get(r);
                 try {
-                    CustomFilter n;
                     switch (c) {
-                        case 0: n = CustomFilter.parse(String.valueOf(v), f.mode, f.holdSeconds); break;
-                        case 1: n = CustomFilter.parse(f.expression, (CustomFilter.Mode) v, f.holdSeconds); break;
-                        case 2: n = CustomFilter.parse(f.expression, f.mode, ((Number) v).doubleValue()); break;
-                        default: f.enabled = (Boolean) v; return;
+                        case COL_ON:
+                            if (row.kind == Row.Kind.FILTER) {
+                                row.filter.enabled = (Boolean) v;
+                            } else {
+                                row.on = (Boolean) v;
+                            }
+                            break;
+                        case COL_HOLD:
+                            double h = Math.max(0, Math.min(30, ((Number) v).doubleValue()));
+                            if (row.kind == Row.Kind.FILTER) {
+                                row.filter = row.filter.withHold(h);
+                            } else {
+                                row.holdSeconds = h;
+                            }
+                            break;
+                        case COL_MODE:
+                            row.filter = keep(row.filter, CustomFilter.parse(row.filter.expression, (CustomFilter.Mode) v, row.filter.holdSeconds));
+                            break;
+                        case COL_CONDITION:
+                            setCondition(row, String.valueOf(v));
+                            break;
+                        default:
                     }
-                    n.enabled = f.enabled;
-                    custom.set(r, n);
-                    validateCustom();
+                    validateRows();
                 } catch (IllegalArgumentException ex) {
-                    customStatus.setText(ex.getMessage());
-                    customStatus.setForeground(new Color(0xc62828)); // [tag:fixed_color] status/data colour with the same meaning in every theme
+                    error(ex.getMessage());
                 }
             }
+        }
+
+        private static CustomFilter keep(CustomFilter old, CustomFilter n) {
+            n.enabled = old.enabled;
+            return n;
+        }
+
+        private static final java.util.regex.Pattern NUMBER = java.util.regex.Pattern.compile("-?[0-9]+(?:\\.[0-9]+)?");
+
+        /** Ranges take two numbers ("400 to 9000"), INI rows a new value, user rows a whole expression. */
+        private void setCondition(Row row, String text) {
+            if (row.kind == Row.Kind.FILTER && row.filter.source == CustomFilter.Source.USER) {
+                String expr = text.trim().startsWith("not ") ? text.trim().substring(4) : text;
+                row.filter = keep(row.filter, CustomFilter.parse(expr, row.filter.mode, row.filter.holdSeconds));
+                return;
+            }
+            List<Double> numbers = new ArrayList<>();
+            java.util.regex.Matcher m = NUMBER.matcher(text);
+            while (m.find()) {
+                numbers.add(Double.parseDouble(m.group()));
+            }
+            if (row.kind == Row.Kind.FILTER) {
+                if (numbers.isEmpty()) {
+                    throw new IllegalArgumentException("Type the new value, e.g. 70");
+                }
+                row.filter = row.filter.withValue(numbers.get(numbers.size() - 1));
+                return;
+            }
+            if (numbers.size() < 2) {
+                throw new IllegalArgumentException("Type two numbers, e.g. 400 to 9000");
+            }
+            double lo = Math.min(numbers.get(0), numbers.get(1)), hi = Math.max(numbers.get(0), numbers.get(1));
+            if (row.kind == Row.Kind.MIXTURE) {
+                double k = afr ? STOICH : 1;
+                lo = Math.max(0.3, lo / k);
+                hi = Math.min(3.0, hi / k);
+            }
+            row.lo = lo;
+            row.hi = hi;
         }
     }
 
@@ -531,16 +731,5 @@ final class SettingsTabs {
                 roles.set(Roles.Role.values()[r], v == null ? null : v.toString());
             }
         }
-    }
-
-    /** Shows an INI VeAnalyze filter row with its limit and live state; used by the pane. */
-    static JSpinner iniFilterRow(JPanel panel, VeAnalyzeFilter f, JLabel state) {
-        panel.add(new JLabel(f.getDisplayName()));
-        panel.add(new JLabel(f.getOutputChannel() + " " + f.getOperator()));
-        JSpinner limit = new JSpinner(new SpinnerNumberModel(f.getDefaultValue(), null, null, 1.0));
-        limit.setEnabled(f.isUserAdjustable());
-        panel.add(limit);
-        panel.add(state);
-        return limit;
     }
 }

@@ -32,14 +32,15 @@ public final class SettingsTabsAccess {
     }
 
     /** Where the INI's VeAnalyze filter rows go */
-    public JPanel iniPanel() {
-        return filters.iniPanel();
-    }
 
     public void load(AutotuneSettings settings, Roles roles, Set<String> channels) {
         mapping.load(roles, channels);
         filters.load(settings, roles, channels);
         tuning.load(settings);
+    }
+
+    public JTable filterTableForTests() {
+        return filters.tableForTests();
     }
 
     public void writeFiltersForTests(AutotuneSettings s) {
@@ -53,9 +54,7 @@ public final class SettingsTabsAccess {
 
     public void live(Map<String, Double> frame) {
         mapping.live(frame);
+        filters.live(frame);
     }
 
-    public static JSpinner iniFilterRow(JPanel panel, VeAnalyzeFilter f, JLabel state) {
-        return SettingsTabs.iniFilterRow(panel, f, state);
-    }
 }

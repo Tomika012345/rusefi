@@ -109,6 +109,23 @@ public class VeAutotunePageScreenshot {
         });
         Thread.sleep(600);
         shot(frame[0], new File(out, "page_ve_colours.png"));
+        // the Filters window with the INI's filters in the list
+        SwingUtilities.invokeAndWait(() -> {
+            for (JButton b : findAll(pane, JButton.class)) {
+                if ("Filters…".equals(b.getText())) {
+                    b.doClick();
+                }
+            }
+        });
+        Thread.sleep(700);
+        for (Window w : Window.getWindows()) {
+            if (w.isVisible() && w instanceof Dialog && ((Dialog) w).getTitle().contains("Filters")) {
+                java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(w.getWidth(), w.getHeight(),
+                    java.awt.image.BufferedImage.TYPE_INT_RGB);
+                SwingUtilities.invokeAndWait(() -> w.paint(img.getGraphics()));
+                javax.imageio.ImageIO.write(img, "png", new File(out, "page_filters.png"));
+            }
+        }
         System.exit(0);
     }
 

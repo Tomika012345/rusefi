@@ -53,7 +53,22 @@ final class SettingsStore {
         }
         o.put("disabledConditions", disabled);
         JSONArray custom = new JSONArray();
+        AutotuneSettings synced = s.copy();
+        synced.syncIniOverrides();
+        JSONObject ini = new JSONObject();
+        for (Map.Entry<String, double[]> e : synced.iniFilterOverrides.entrySet()) {
+            JSONArray v = new JSONArray();
+            for (double d : e.getValue()) {
+                v.add(d);
+            }
+            ini.put(e.getKey(), v);
+        }
+        o.put("iniFilters", ini);
         for (CustomFilter c : s.customFilters) {
+            if (c.source == CustomFilter.Source.INI) {
+                // the INI rows come from the INI; only their state is kept, above
+                continue;
+            }
             JSONObject j = new JSONObject();
             j.put("expression", c.expression);
             j.put("mode", c.mode.name());
@@ -107,6 +122,19 @@ final class SettingsStore {
                     s.disabledConditions.add(ExclusionFilter.Reason.valueOf(String.valueOf(k)));
                 } catch (IllegalArgumentException ignored) {
                     // a condition a newer or older version knew
+                }
+            }
+        }
+        Object ini = o.get("iniFilters");
+        if (ini instanceof JSONObject) {
+            for (Object k : ((JSONObject) ini).keySet()) {
+                Object v = ((JSONObject) ini).get(k);
+                if (v instanceof JSONArray && ((JSONArray) v).size() == 3) {
+                    double[] d = new double[3];
+                    for (int i = 0; i < 3; i++) {
+                        d[i] = ((Number) ((JSONArray) v).get(i)).doubleValue();
+                    }
+                    s.iniFilterOverrides.put(String.valueOf(k), d);
                 }
             }
         }

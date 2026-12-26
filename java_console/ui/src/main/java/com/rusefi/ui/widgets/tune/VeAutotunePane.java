@@ -116,7 +116,6 @@ public final class VeAutotunePane extends JPanel {
     private AutotuneSettings settings = AutotuneSettings.of(AutotuneSettings.Preset.SAFE_FIRST_DRIVE);
     private Roles roles;
     AutotuneSession session;
-    private final List<IniFilter> iniFilters = new ArrayList<>();
     private final Set<String> subscribed = new LinkedHashSet<>();
     private SensorCentral.ResponseListenerToken listener;
     private AtomicReference<Map<String, Double>> pending;
@@ -404,9 +403,6 @@ public final class VeAutotunePane extends JPanel {
         session.process(s);
         updateCards();
         settingsTabs.live(frame);
-        for (IniFilter f : iniFilters) {
-            f.show(frame);
-        }
     }
 
     private void periodic() {
@@ -472,7 +468,9 @@ public final class VeAutotunePane extends JPanel {
             status.setText("● LEARNING");
             status.setForeground(new Color(0x2e7d32)); // [tag:fixed_color] status/data colour with the same meaning in every theme
         } else {
-            status.setText("Not learning: " + session.lastReason().label);
+            java.util.List<String> blocking = session.filter().blockingFilters();
+            status.setText("Not learning: " + (session.lastReason() == ExclusionFilter.Reason.FILTER && !blocking.isEmpty()
+                ? "filter " + String.join(", ", blocking) : session.lastReason().label));
             status.setForeground(session.lastReason().colour.darker());
         }
         if (session.learner().isLeanAlarm()) {
@@ -977,49 +975,42 @@ public final class VeAutotunePane extends JPanel {
         return out;
     }
 
+    /**
+     * The INI's VeAnalyze filters as rows of the filter list [tag:filter_list], with the state they had last time.
+     * Filters on the RPM or lambda channel are folded into the built-in RPM and Mixture rows.
+     */
     private void setupIniFilters() {
-        JPanel panel = settingsTabs.iniPanel();
-        panel.removeAll();
-        iniFilters.clear();
+        settings.customFilters.removeIf(f -> f.source == CustomFilter.Source.INI);
+        settings.mergedIniFilters.clear();
+        String rpmChannel = roles.get(Roles.Role.RPM), lambdaChannel = roles.get(Roles.Role.LAMBDA);
+        List<CustomFilter> rows = new ArrayList<>();
         Set<String> seen = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         for (VeAnalyzeFilter f : ini.getVeAnalyzeFilters()) {
-            if (!f.isStandard() && seen.add(f.getName())) {
-                iniFilters.add(new IniFilter(f, panel));
+            if (f.isStandard() || !seen.add(f.getName())) {
+                continue;
+            }
+            String channel = f.getOutputChannel();
+            String into = channel.equalsIgnoreCase(String.valueOf(rpmChannel)) ? "RPM"
+                : channel.equalsIgnoreCase(String.valueOf(lambdaChannel)) ? "Mixture" : null;
+            if (into != null) {
+                settings.mergedIniFilters.merge(into, f.getDisplayName(), (x, y) -> x + ", " + y);
+                continue;
+            }
+            try {
+                double[] saved = settings.iniFilterOverrides.get(f.getDisplayName());
+                CustomFilter c = CustomFilter.ini(f.getDisplayName(), channel, f.getOperator(),
+                    saved != null && f.isUserAdjustable() ? saved[1] : f.getDefaultValue(), f.isUserAdjustable(),
+                    saved != null ? saved[2] : 0);
+                c.enabled = saved == null || saved[0] > 0.5;
+                rows.add(c);
+            } catch (IllegalArgumentException e) {
+                logLine("INI filter " + f.getDisplayName() + " not used: " + e.getMessage());
             }
         }
-        panel.setVisible(!iniFilters.isEmpty());
-        session.addExtraFilter(s -> {
-            for (IniFilter f : iniFilters) {
-                if (!f.passes(s.raw())) {
-                    return ExclusionFilter.Reason.INI_FILTER;
-                }
-            }
-            return null;
-        });
-        panel.revalidate();
-    }
-
-    private final class IniFilter {
-        final VeAnalyzeFilter rule;
-        final JLabel state = new JLabel();
-        final JSpinner limit;
-
-        IniFilter(VeAnalyzeFilter rule, JPanel panel) {
-            this.rule = rule;
-            limit = SettingsTabsAccess.iniFilterRow(panel, rule, state);
-        }
-
-        boolean passes(Map<String, Double> frame) {
-            Double v = frame.get(rule.getOutputChannel());
-            // channels the ECU does not report do not block
-            return v == null || !Double.isFinite(v) || VeAutotune.passes(rule, v, ((Number) limit.getValue()).doubleValue());
-        }
-
-        void show(Map<String, Double> frame) {
-            Double v = frame.get(rule.getOutputChannel());
-            state.setText(v == null || !Double.isFinite(v) ? "No data"
-                : String.format(Locale.ROOT, "%.2f  %s", v, passes(frame) ? "Pass" : "Blocked"));
-        }
+        // the INI's rows go first, the user's after them
+        settings.customFilters.addAll(0, rows);
+        session.settings().customFilters.clear();
+        session.settings().customFilters.addAll(settings.customFilters);
     }
 
     // ------------------------------------------------------------------ subscription
@@ -1030,9 +1021,7 @@ public final class VeAutotunePane extends JPanel {
             names.add(targetGrid.xChannel);
             names.add(targetGrid.yChannel);
         }
-        for (IniFilter f : iniFilters) {
-            names.add(f.rule.getOutputChannel());
-        }
+        // the filter list's channels: role aliases or the INI's own channel names
         for (CustomFilter f : settings.customFilters) {
             for (String n : f.expression.split("[^A-Za-z0-9_]+")) {
                 String ch = roles.channelFor(n);
@@ -1046,6 +1035,7 @@ public final class VeAutotunePane extends JPanel {
         names.removeIf(Objects::isNull);
         return names;
     }
+
 
     private void subscribe() {
         Set<String> wanted = wantedChannels();
@@ -1564,6 +1554,10 @@ public final class VeAutotunePane extends JPanel {
             settingsWindowTabs.addTab("Mapping", settingsTabs.mapping());
         }
         return settingsWindowTabs;
+    }
+
+    JTable filterTableForTests() {
+        return settingsTabs.filterTableForTests();
     }
 
     JTabbedPane settingsWindowTabsForTests() {

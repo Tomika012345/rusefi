@@ -273,8 +273,9 @@ class AutotuneCoreTest {
         assertNull(check(f, roles, st, 10, 1, 1.0), "fuel cut switched off");
         assertFalse(f.activeConditions().contains(ExclusionFilter.Reason.FUEL_CUT), "and not shown as active");
         assertNull(check(f, roles, st, 10.1, 0, 1.4), "nor its hold-off");
-        // still switched on: the lambda range check
-        assertEquals(ExclusionFilter.Reason.LAMBDA_RANGE, check(f, roles, st, 10.2, 0, 2.5));
+        // still on: the filter list's Mixture row
+        assertEquals(ExclusionFilter.Reason.FILTER, check(f, roles, st, 10.2, 0, 2.5));
+        assertEquals(java.util.Collections.singletonList("Mixture"), f.blockingFilters());
 
         AutotuneSettings copy = st.copy();
         assertEquals(st.disabledConditions, copy.disabledConditions);
@@ -297,13 +298,39 @@ class AutotuneCoreTest {
     }
 
     @Test
-    void rpmAboveTheRangeStopsLearning() {
+    void filterListRowsBlockWithTheirOwnHold() {
         AutotuneSettings st = AutotuneSettings.of(AutotuneSettings.Preset.REFINE);
         Roles roles = Roles.auto("rpm", "map", "lambda", null, java.util.Arrays.asList("dfcoActive", "TPSValue", "coolant"));
-        assertNull(check(new ExclusionFilter(), roles, st, 10, 0, 1.0), "2500 rpm is inside 400..9000");
+        ExclusionFilter f = new ExclusionFilter();
+        assertNull(check(f, roles, st, 10, 0, 1.0), "2500 rpm is inside 400..9000");
         st.rpmMax = 2000;
-        assertEquals(ExclusionFilter.Reason.RPM_HIGH, check(new ExclusionFilter(), roles, st, 10, 0, 1.0));
-        assertEquals(2000, SettingsStore.fromJson(SettingsStore.toJson(st)).rpmMax);
+        st.rpmFilterHold = 1.0;
+        assertEquals(ExclusionFilter.Reason.FILTER, check(f, roles, st, 11, 0, 1.0));
+        assertEquals(java.util.Collections.singletonList("RPM"), f.blockingFilters());
+        st.rpmMax = 9000;
+        assertEquals(ExclusionFilter.Reason.FILTER, check(f, roles, st, 11.5, 0, 1.0), "the RPM row's hold");
+        assertNull(check(f, roles, st, 12.1, 0, 1.0));
+        st.rpmFilterEnabled = false;
+        st.rpmMax = 2000;
+        assertNull(check(f, roles, st, 13, 0, 1.0), "switched off");
+
+        // an INI row: blocks while it holds; its state is kept by name, the row itself comes from the INI
+        st.rpmFilterEnabled = true;
+        st.rpmMax = 9000;
+        CustomFilter cold = CustomFilter.ini("Minimum CLT", "coolant", "<", 90, true, 0.5);
+        st.customFilters.add(cold);
+        assertEquals(ExclusionFilter.Reason.FILTER, check(f, roles, st, 20, 0, 1.0), "85 °C < 90");
+        assertEquals(java.util.Collections.singletonList("Minimum CLT"), f.blockingFilters());
+        st.customFilters.set(st.customFilters.size() - 1, cold.withValue(60));
+        assertEquals(ExclusionFilter.Reason.FILTER, check(f, roles, st, 20.2, 0, 1.0), "hold");
+        assertNull(check(f, roles, st, 21, 0, 1.0));
+        AutotuneSettings back = SettingsStore.fromJson(SettingsStore.toJson(st));
+        assertTrue(back.customFilters.stream().noneMatch(x -> x.source == CustomFilter.Source.INI));
+        assertArrayEquals(new double[]{1, 60, 0.5}, back.iniFilterOverrides.get("Minimum CLT"), 1e-9);
+        assertEquals(1.0, back.rpmFilterHold);
+
+        // bit tests, as the INI's engine-flag filters use
+        assertTrue(CustomFilter.parse("engine & 16", CustomFilter.Mode.BLOCK, 0).expression.contains("&"));
     }
 
     @Test
@@ -312,13 +339,47 @@ class AutotuneCoreTest {
         });
         List<String> texts = new ArrayList<>();
         collectTexts(tab, texts);
-        for (String want : new String[]{"Cranking / after start", "RPM above range", "Transient", "Overrun",
-            "Mixture out of range", "RPM", "TPS change max %/s", "MAP change max kPa/s", "RPM change max rpm/s"}) {
+        for (String want : new String[]{"Cranking / after start", "Transient", "Overrun", "Wideband not ready",
+            "TPS change max %/s", "MAP change max kPa/s", "RPM change max rpm/s", "Add…"}) {
             assertTrue(texts.contains(want), want + " in " + texts);
         }
         for (String text : texts) {
-            assertFalse(text.contains("Shift") || text.contains("Warm-up"), text);
+            for (String gone : new String[]{"Shift", "Warm-up", "Launch", "RPM above range", "Mixture out of range",
+                "Custom filter", "INI filter", "Valid mixture"}) {
+                assertFalse(text.contains(gone), text);
+            }
         }
+        AutotuneSettings st = new AutotuneSettings();
+        st.customFilters.add(CustomFilter.ini("Minimum CLT", "coolant", "<", 60, true, 0));
+        st.customFilters.add(CustomFilter.parse("tps < 80", CustomFilter.Mode.REQUIRE, 0));
+        st.mergedIniFilters.put("RPM", "Minimum RPM");
+        tab.load(st, new Roles(), Collections.emptySet());
+        javax.swing.JTable t = tab.tableForTests();
+        assertEquals(4, t.getRowCount());
+        assertEquals("RPM", t.getValueAt(0, SettingsTabs.FiltersTab.COL_NAME));
+        assertEquals("outside 400 to 9000 rpm", t.getValueAt(0, SettingsTabs.FiltersTab.COL_CONDITION));
+        assertEquals("Built-in + INI", t.getValueAt(0, SettingsTabs.FiltersTab.COL_SOURCE));
+        assertEquals("Mixture (λ)", t.getValueAt(1, SettingsTabs.FiltersTab.COL_NAME));
+        assertEquals("Minimum CLT", t.getValueAt(2, SettingsTabs.FiltersTab.COL_NAME));
+        assertEquals("INI", t.getValueAt(2, SettingsTabs.FiltersTab.COL_SOURCE));
+        assertEquals("Yours", t.getValueAt(3, SettingsTabs.FiltersTab.COL_SOURCE));
+
+        // edits: the RPM range, an INI value, a hold, the mixture in AFR
+        t.setValueAt("600 to 7000", 0, SettingsTabs.FiltersTab.COL_CONDITION);
+        t.setValueAt("coolant < 70", 2, SettingsTabs.FiltersTab.COL_CONDITION);
+        t.setValueAt(1.5, 3, SettingsTabs.FiltersTab.COL_HOLD);
+        tab.setAfrDisplay(true);
+        assertEquals("outside 8.8 to 23.5 AFR", t.getValueAt(1, SettingsTabs.FiltersTab.COL_CONDITION));
+        t.setValueAt("10 to 22.05", 1, SettingsTabs.FiltersTab.COL_CONDITION);
+        AutotuneSettings out = new AutotuneSettings();
+        tab.writeForTests(out);
+        assertEquals(600, out.crankingRpm);
+        assertEquals(7000, out.rpmMax);
+        assertEquals(1.5, out.lambdaMax, 1e-9);
+        assertEquals(10 / 14.7, out.lambdaMin, 1e-9);
+        assertEquals(70, out.customFilters.get(0).value());
+        assertEquals(1.5, out.customFilters.get(1).holdSeconds);
+        assertArrayEquals(new double[]{1, 70, 0}, out.iniFilterOverrides.get("Minimum CLT"), 1e-9);
     }
 
     private static void collectTexts(java.awt.Container c, List<String> out) {
@@ -348,12 +409,12 @@ class AutotuneCoreTest {
         m.put("coolant", 50.0);
         Sample cold = new Sample(10, m, roles);
         cold.setTarget(1);
-        assertEquals(ExclusionFilter.Reason.CUSTOM, f.check(cold, st, null));
+        assertEquals(ExclusionFilter.Reason.FILTER, f.check(cold, st, null));
         Map<String, Double> warm = new HashMap<>(m);
         warm.put("coolant", 70.0);
         Sample w1 = new Sample(11, warm, roles);
         w1.setTarget(1);
-        assertEquals(ExclusionFilter.Reason.CUSTOM, f.check(w1, st, null), "hold time");
+        assertEquals(ExclusionFilter.Reason.FILTER, f.check(w1, st, null), "hold time");
         Sample w2 = new Sample(13, warm, roles);
         w2.setTarget(1);
         assertNull(f.check(w2, st, null));
@@ -509,7 +570,7 @@ class AutotuneCoreTest {
         AutotuneSettings back = SettingsStore.fromJson((JSONObject) new JSONParser().parse(json));
         assertEquals(AutotuneSettings.Correction.ABSOLUTE, back.correction);
         assertEquals(50, back.maxTotalPercent);
-        assertEquals(2, back.customFilters.size());
+        assertEquals(1, back.customFilters.size());
         assertEquals(2.5, back.holdOff(ExclusionFilter.Reason.OVERRUN));
     }
 
