@@ -18,6 +18,14 @@ from `McpClientConfig`: the running JVM's `java`, `-cp <console jar> com.rusefi.
 <port>`, with `java.library.path` set to the jar's folder for the PCAN libraries. The entry bypasses
 `Launcher`, which prints to stdout and would corrupt the JSON-RPC stream.
 
+Standalone board tools use `McpToolProvider` service discovery; see
+[the provider API](../../java_console/mcp_ecu/README.md#board-provided-tools).
+Capture one `McpEcuConnection` per operation, check its board signature and reuse
+it for all chunks. It serializes exchanges on the owner link and rejects stale
+connections. Do not expose extension tools through the separate read-only
+`ConsoleEcuSession` catalog. Provider constructors and catalog discovery must
+remain free of ECU access, since clients list tools before choosing a connection.
+
 ## Serial Connectivity
 
 `LinkManager.close()` disconnects but is also used before reconnecting the same
@@ -36,6 +44,12 @@ disconnected it re-probes the ECU every few seconds through its own
 therefore never beat the heartbeat or call `ConnectionStatusLogic.markConnected()`.
 If they do, the watchdog never fires and the console stays at "Connecting…".
 The rule is marked `[tag:probe_heartbeat_isolation]`.
+
+An I/O exception on an established Console CAN stream can close the native
+handle during a command. Queue a reconnect on the communication executor
+after the stream closes and verify it still belongs to the active link before
+restarting. The watchdog interval still covers silent stalls and failed
+reconnect handshakes. Firmware operations pause both reconnect paths.
 
 After an in-session flash, the application can return on the same serial port
 with a different firmware signature. The live handshake can reuse the scanner’s
@@ -57,12 +71,35 @@ and flashing use the individual endpoint name, including its interface or channe
 suffix. The startup chooser counts responding endpoints just as it does for serial.
 `StartupFrame` schedules those listener updates on Swing's EDT.
 
+Post-flash recovery treats `SocketCAN` as an alias for `CAN_DEVICE_NAME` (default
+`can0`), using the same resolution as opening the connection. An explicit name
+matches that alias only for the same interface. Recovery caches the discovered
+spelling before reconnecting so the scanner does not reopen the active endpoint.
+
 On Windows, keep PCAN detection local to the PEAK backend. candleLight uses
 the firmware's WinUSB device interface GUID and interface 0, not a COM port.
 The device instance suffix keeps the probe, live connection and TCP proxy
-on the same endpoint. `PCanIoStream` also wraps non-PEAK `RawCanPort` devices;
-neither its class nor `isNativeCanPort` implies OpenBLT support. Check
-`isAutomaticOpenBltCanPort` for programming eligibility.
+on the same endpoint. Automatic OpenBLT handoff requires the full
+`candleLight:<device>` name and an exact match with the live connection.
+The manual PCAN action targets PEAK hardware and stays hidden when candleLight
+is selected. Check `isAutomaticOpenBltCanPort` for programming eligibility.
+
+On candleLight, closing and reopening a WinUSB handle can leave old CAN frames
+queued. Drain USB IN with a bounded timeout while channel zero is stopped, before
+starting CAN. A live bus may never go quiet. The tuning reader in `PCanIoStream`
+withholds each ISO-TP message until complete so a lost segment cannot splice a
+partial response into the next binary packet. Orphan tails are ignored. A gap
+during reassembly wakes the pending request and leaves the adapter open.
+
+Stopping the adapter during a request can leave a reply on the bus until another
+node acknowledges it. A stale CRC footer or underrun can reach the reader after
+the USB drain and the HELLO buffer clear. The CAN tuning firmware fills a
+76-byte FIFO before sending a partial chunk at flush, so a nonempty signature
+starts with a multi-frame ISO-TP message. `PCanIoStream` ignores single frames
+only until that first message arrives. Short final chunks remain valid.
+On the ECU, `streamFlushTx` marks the end of a TS response even when an
+earlier write times out. Keep calling it on failure so the next response
+can start. A receive-side reset does not end the transmit response.
 
 The watchdog is the fallback. When the scanner sees the lost port disappear and
 then identifies an ECU on it again, `ConsoleUI.shouldReconnectReturnedPort`
@@ -99,6 +136,14 @@ The USB serial console (CDC) and the SD-card USB mass storage are **interfaces o
 Consequence (observed, `SdEcuPcCycleSandbox`): switching **PC/MSD → ECU** yanks the mounted mass-storage medium out from under the host. Windows' usbstor stack recovers by resetting/re-enumerating the whole composite device; the firmware then takes `USB_EVENT_RESET`/`SUSPEND`, whose handler calls `sduSuspendHookI(&SDU1)` (`usbcfg.cpp`), tearing down the CDC channel. The console link drops host-side (`write failed: wrote 0 but expected 11`, port closes) even though the SD switch itself succeeded firmware-side. So a console-driven SD-mode soak cannot span multiple cycles over one connection — either address it firmware-side (return SCSI "medium not present"/unit-attention for an orderly host eject instead of swapping to a dead LUN) or reconnect the host link after each switch.
 
 **MSD thread wedge → periodic CDC disconnects (confirmed on hardware + USBPcap, 2026-07)**: if the host abandons a mass-storage command mid-data-phase (cancels its IN URB without sending a Bulk-Only Mass Storage Reset — Windows usbstor does exactly this), the MSD thread blocks forever: `lib_scsi` `data_read10` → `scsi_transport_transmit(_wait)` → `usbTransmit`/`usbTransmitWait`, which is `osalThreadSuspendS` with **no timeout** (`firmware/ChibiOS/os/hal/src/hal_usb.c`). The existing `m_botResetPending`/`transportAbandoned()` escape hatch only fires on the class-specific BOT reset request, which Windows does not send in this scenario. A wedged MSD thread never re-arms the bulk-OUT endpoint, so every subsequent CBW NAKs forever; usbstor then resets the whole composite device on a ~20 s timeout cycle, cancelling the CDC IRPs each time — the user-visible symptom is *recurring CDC console/TS disconnects*, with MSD as the hidden culprit. Diagnose with console `sdinfo`: `MSD: executing opcode 0x28 for <huge> ms` = wedged (diagnostics from `MassStorageController::printDiagnostics`). Wire-level signature (USBPcap): all-endpoint `USBD_STATUS_CANCELED` storms, a CBW submit whose IRP survives ~20 s then cancels, no CSW/STALL ever returned.
+
+### SLCAN tuning and OpenBLT
+
+Keep the serial port in the scanner cache as `SLCAN:<port>` from discovery through
+handoff. CANable2 USB ID `16d0:117e` selects this path even in a mixed serial bundle.
+Check the adapter version before CAN setup. Use the same non-rebooting OpenBLT
+probe and ISO-TP HELLO as native CAN, mapping an idle adapter to `Unknown` for
+serial scanner retries. Only the exact live port can start an automatic update.
 
 ### WeAct SLCAN discovery after binary HELLO
 
@@ -321,8 +366,9 @@ The reverse direction is negotiated independently. Console advertises
 `isotp_flow_control_block_size` (BS) when an ECU-to-Console response starts. A
 nonzero BS makes Console send another clear-to-send after each complete block;
 firmware honors both that limit and standard millisecond or 100-microsecond STmin
-encodings. The defaults remain BS 0 and STmin 0, allowing an unpaced response to
-finish without another flow-control frame. `isotp_flow_control_timeout_ms` controls
+encodings. Windows candleLight uses BS 8 when the bundled BS is zero to limit
+the number of frames queued during WinUSB reads. Explicit JVM overrides take
+precedence, including zero. Other transports default to BS 0 and STmin 0. `isotp_flow_control_timeout_ms` controls
 how long Console waits for the first ECU clear-to-send on segmented requests and is
 independent of the overall binary-protocol timeout.
 

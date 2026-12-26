@@ -85,6 +85,9 @@ The indicator strip has one position for both tabs, although each tab owns its o
   main window's undo bindings, which is why the strip needs no key bindings of its own.
 - Painting a window into a `BufferedImage` can measure small text wider than the screen does, so a
   label may look clipped in such a capture while it fits on screen; check with a `Robot` capture.
+- A panel painted into a `BufferedImage` without ever being shown has no `JTable` header row: `JTable`
+  puts its header into the enclosing `JScrollPane` only in `addNotify`. For such a capture, call
+  `scrollPane.setColumnHeaderView(table.getTableHeader())` first.
 
 ### Tuning gauge strip card display
 
@@ -232,6 +235,22 @@ before the OS has delivered the native mouse event to Java, so check the result 
 repeatedly until it holds rather than once. Windows may also open the test window behind the
 IDE, where the robot's mouse lands on the IDE instead; keep the test window always on top for
 the test. `CalibrationPanelWorkspaceTest` has `bringToFront` and `awaitOnEdt` for both.
+
+Gradle can report a native test as passed without running it again after a source change;
+pass `--rerun` when comparing a test with and without a fix.
+
+### Text fields inside popup menus
+
+A `JPopupMenu` that does not fit inside its window gets a heavyweight window of its own, and
+Swing makes that window focusable whenever the popup holds a component that is not a menu
+element (a search panel, a style picker). On Windows, clicking a text field in such a window
+moves Java's focus there, but the native key events never reach Java, so typing does nothing.
+Small popups that fit inside the frame are lightweight and work, which hides the problem on
+large windows. `GaugeMenuSearch` keeps its field non-focusable, makes the popup's own window
+non-focusable while showing, and forwards keys from the invoker window with a
+`KeyEventDispatcher`. Because that dispatcher consumes the keys, a test dispatcher that watches
+for native key delivery must be registered before the popup opens
+(`GaugeMenuSearchWindowTest`).
 
 ### Option-pane dialogs keep their first size
 
@@ -463,6 +482,15 @@ height; re-evaluate after ancestor resize/layout as well as local resize.
 
 ## ECU RAM write mode
 
+An `EventTriggers` page-1 refresh loads ECU RAM as the working image and its new comparison
+baseline, so controller-supplied changes (including base tunes) are not marked as local edits.
+`TuningToolbarWidget.onEcuPageRefresh()` clears stale undo/upload state and refreshes field/menu
+marks without disabling Burn (#10871). Discard returns to the reloaded page; other pages and the
+file-save baseline are retained. This is a loaded reference, not proof of flash persistence,
+just as on initial connection. Firmware `needBurn` reflects pending storage writes, not a
+comparison of all ECU RAM against flash, so it cannot establish that a reloaded tune is saved.
+`onDisconnect()` belongs only to a real disconnect.
+
 `[tag:ram_write_mode]` `TuneWriteSettings` (UIContext, saved under `tune_write`) holds Auto, the default, or
 Manual. Its switch (`TuneWriteSwitch`, Auto | Manual) sits right after Write in `TuningToolbarWidget.layOut`,
 so the Tuning toolbar, its Gauges copy and their placeholder all show it; every copy follows the one setting.
@@ -504,8 +532,78 @@ The status strip (`WarningPanel`) does not. `TuningToolbarWidget` follows it:
   keeps the edits. Losing the link (unplug, ECU reset) cannot ask.
 - Only Manual uploads refresh the state label when they finish. A refresh after every Auto upload would
   replace the Burn note before it could be read.
-- Wizards, Knock capture, Lua Write and Load Tune still send their whole image right away, unwritten
-  edits included.
+- Wizards, Knock capture and Load Tune send their whole image right away, unwritten edits included.
+  Lua Write sends its own page immediately, independently of main-page Manual mode.
+
+Lua tab selection refreshes through the communication executor, including the
+lazily built tab. Capture the protocol and document revision when requesting a
+read, then check both before publishing on the EDT. Text equality alone cannot
+detect edit/revert or an acknowledged write while the response is pending.
+The active protocol must be open, online and outside tune review. Read/write
+errors go to `MessagesCentral` even if the failed write closes its own stream;
+an old connection's result must not alter the current editor.
+
+Until a connection's first Lua read ends, the editor is read-only, tinted with
+`Console.Lua.loadingBackground` and shows `LuaTextEditor.WAITING_FOR_CONTENT`;
+Write and More… are disabled so an empty editor cannot overwrite the ECU's
+script. The wait starts only for a clean editor, and ends on a successful read,
+a failed read (editing is allowed again, the error is in Output) or a
+disconnect. Later refreshes of the same connection do not lock the editor.
+See `LuaScriptPanelCharacterizationTest.editorIsReadOnlyAndSaysSoUntilTheFirstScriptArrives`.
+
+Lua Write reads a dedicated Lua page freshly before editing it. It compares the
+complete zero-padded field and writes only the span from the first changed byte
+through the last, with the proper source offset and ECU page offset. Shortening
+also clears the old suffix and any stale bytes after its terminator. An unchanged
+field sends no RAM writes but still restarts Lua. Without a secondary-page
+comparison, the existing full-field fallback remains. Legacy main-page Lua keeps
+its main-tune edit integration. Publishing secondary-page dirty
+state and marking editor text clean happen only after acknowledged writes; reset
+is queued afterward. See `LuaWriteTransferTest` and `LuaTuneEditTest`.
+
+Large page reads or writes hold the communication executor. A console command
+queued behind them waits up to `Timeouts.COMMAND_QUEUE_TIMEOUT_MS` (60 seconds)
+for dispatch; `BinaryProtocol.doSend` starts its separate 10-second execution
+budget after dispatch. Expired queued requests are canceled so they cannot run
+later. Cancellation does not interrupt an in-flight transaction, whose outcome
+can be ambiguous after a timeout. Only an acknowledged binary execute response
+produces a synthetic command confirmation. See `QueuedTextCommandTest`.
+
+Page reads retry only the current chunk after an explicit busy/overrun rejection,
+bounded by the I/O timeout. Already accepted chunks are retained. Missing,
+malformed or other rejected replies still fail the read without replay. Lua
+refresh tests cover tab selection, unsaved edits and obsolete read results;
+`BinaryProtocolTest` covers chunk retries and persistent busy replies.
+
+Full-image loading applies the same bounded busy retry to its current chunk and
+final configuration CRC check. A busy CRC reply retries the CRC request without
+reading the image again. A missing PCAN image chunk still closes the transport
+to discard a partial ISO-TP response before reconnecting. See
+`BinaryProtocolConnectionStatusTest` for both busy recovery and disconnect cases.
+
+A TunerStudio reply can span several ISO-TP messages. A sequence gap may leave
+part of the body buffered after the reader consumes the header. Keep the first
+gap as a boundary until the next request so late bytes cannot complete the
+damaged reply. The ECU can finish pacing the block and then wait 1 s for CTS,
+longer than the tuner's 200 ms outbound CTS timeout. `PCanIoStream` delays the
+next write while the reader drains frames. A missing scatter reply ends the
+poll. Explicit busy and unsupported replies still allow range reads.
+
+`LuaService.applyLuaScript` already runs on the communication executor. After a
+successful burn it calls `BinaryProtocol.executeTextCommandOnLinkThread` inline
+to acknowledge `luareset`; it must not queue a command and wait for the same
+executor. Only an explicit busy rejection is retried, within the I/O timeout.
+A missing or invalid reset reply fails the apply result without replaying an
+operation whose outcome is unknown. Results retain completed write/burn progress.
+An execute ACK proves dispatch; use a Lua execution marker to verify the new VM.
+See `LuaServiceTest.applyLuaScriptResetsOnCommunicationWorker`.
+
+Uploading a large Lua field and compiling it are separate checks. Successful
+RAM readback does not prove the new VM is running: check its execution marker
+and Lua diagnostics. Compiled instruction count, constants and runtime data
+must fit the board's Lua/common heap; source length alone does not establish
+that. A dense script can report `Lua script loading failed: not enough memory`
+while CAN replies and ECU uptime remain healthy.
 
 ## Console theme files
 
@@ -546,6 +644,22 @@ On Windows 10+ FlatLaf resizes custom-decorated windows through its native windo
 which it skips for `setUndecorated(true)` windows; its Swing resizer is only installed when
 the native border is unsupported. An undecorated FlatLaf dialog is therefore a fixed size on
 Windows: leave it decorated and let FlatLaf apply the decorations (`DetachedPanelTitleBar`).
+
+## Settings help files
+
+Help longer than the one-line INI tooltips lives in Markdown files in
+`java_console/ui/src/main/resources/settings_help/` (format in its README), keyed by INI field, dialog,
+table or curve name (`ExtraHelp`). An entry replaces the INI help in the rusEFI tuner's help card and
+gives a page or panel without INI topic help its "About this section" link; TunerStudio only sees the
+INI help. SVG diagrams render with jsvg, which supports neither CSS custom properties (`var(--ink)`)
+nor the wiki figures' web fonts: without `HelpSvg.prepare`, fills draw black, strokes vanish and text
+falls back to a serif font. jsvg also drops the space after a `</tspan>`, so `prepare` turns it into
+a no-break space. Each diagram is one file made by `bin/sync_settings_help_figures.py` from the wiki's
+light/dark pair; `prepare(svg, dark)` takes the dark colours from its
+`@media (prefers-color-scheme: dark){svg{...}}` rule, which jsvg could not apply itself.
+`SettingsHelpTool` (Gradle `:ui:settingsHelpList`, `:ui:settingsHelpStarter`) walks the INI menus,
+dialogs and panels in screen order to list settings with their INI names and to write starter help
+files. An entry with no text is ignored, so an unfilled starter section keeps the INI tooltip.
 
 ## Java Version Constants
 

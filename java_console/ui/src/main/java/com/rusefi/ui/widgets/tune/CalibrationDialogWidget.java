@@ -33,7 +33,9 @@ import com.rusefi.ui.util.WrapLayout;
 import com.rusefi.trigger.TriggerImage;
 import com.rusefi.trigger.TriggerWheelInfo;
 import com.opensr5.ConfigurationImageGetterSetter;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.text.DecimalFormat;
 
 import com.devexperts.logging.Logging;
@@ -52,6 +54,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static com.devexperts.logging.Logging.getLogging;
 
@@ -86,6 +90,7 @@ public class CalibrationDialogWidget {
     private IniFileModel currentIniFileModel;
     private int fieldRowVerticalMargin = 3;
     private final List<ExpressionRow> expressionRows = new ArrayList<>();
+    private final Map<String, JTextField> pcStringEditors = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     /** Output channels that the shown rows' conditions depend on. */
     private final Set<String> liveExpressionChannels = new LinkedHashSet<>();
     /** [tag:maintained_ecu_constant] Output channels that maintained settings are computed from. */
@@ -638,21 +643,20 @@ public class CalibrationDialogWidget {
     /** Name of the right part of a header row, holding "About this page". */
     static final String HEADER_LINK = "topicHelpLink";
 
-    private static JPanel prepareTopicHelp(JPanel container, String reference, IniFileModel ini) {
-        return prepareTopicHelp(container, reference, ini, CalibrationFieldFactory.ABOUT_SECTION);
-    }
-
     /**
      * Keeps help outside the INI layout, especially panels already using BorderLayout.NORTH: a header
-     * row above the body with "About this page" (or "About this section") at its right end and room
-     * for tool buttons at its left.
+     * row above the body with "About this section" at its right end and room for tool buttons at its
+     * left.
+     *
+     * @param helpKey the panel's dialog name, for its help-file help
      */
-    private static JPanel prepareTopicHelp(JPanel container, String reference, IniFileModel ini, String linkText) {
-        JButton help = CalibrationFieldFactory.createTopicHelpButton(ini, reference, linkText);
+    private static JPanel prepareTopicHelp(JPanel container, String reference, IniFileModel ini, String helpKey, String title) {
+        JButton help = CalibrationFieldFactory.createTopicHelpButton(ini, reference,
+            CalibrationFieldFactory.ABOUT_SECTION, helpKey, title);
         if (help == null) {
             return container;
         }
-        return prepareHeader(container, help, CalibrationFieldFactory.ABOUT_PAGE.equals(linkText));
+        return prepareHeader(container, help, false);
     }
 
     /** A header row above a new body, which is returned; {@code help} at its right end when given. */
@@ -678,7 +682,8 @@ public class CalibrationDialogWidget {
 
     /** Like {@link #prepareTopicHelp}, for the page itself: "About this page", and tool buttons join its header. */
     private JPanel preparePageHelp(JPanel container, String reference, IniFileModel ini, String pageKey) {
-        JButton help = CalibrationFieldFactory.createTopicHelpButton(ini, reference, CalibrationFieldFactory.ABOUT_PAGE);
+        JButton help = CalibrationFieldFactory.createTopicHelpButton(ini, reference, CalibrationFieldFactory.ABOUT_PAGE,
+            pageKey, pageTitle(ini, pageKey));
         pageToolbar = null;
         pageHeader = null;
         String title = pageTitle(ini, pageKey);
@@ -841,8 +846,9 @@ public class CalibrationDialogWidget {
      * [tag:panel_header] A titled panel with one header line: the title, then links and "About this
      * section", then the [tag:panel_maximize] [tag:panel_move] buttons the page gives it once laid out.
      */
-    private Card prepareTitledCard(JPanel card, String title, String reference, IniFileModel ini) {
-        JButton help = CalibrationFieldFactory.createTopicHelpButton(ini, reference, CalibrationFieldFactory.ABOUT_SECTION);
+    private Card prepareTitledCard(JPanel card, String title, String reference, IniFileModel ini, String helpKey) {
+        JButton help = CalibrationFieldFactory.createTopicHelpButton(ini, reference, CalibrationFieldFactory.ABOUT_SECTION,
+            helpKey, title);
         JPanel body = prepareHeader(card, help, false);
         GradientTitleBorder border = GradientTitleBorder.installBorder(title, card);
         JPanel linkCell = moveHeaderIntoTitleLine(card, border);
@@ -853,11 +859,11 @@ public class CalibrationDialogWidget {
     }
 
     /** A table or curve in a titled panel like the settings around it. */
-    private JComponent titledCard(JComponent view, String title, String reference, IniFileModel ini) {
+    private JComponent titledCard(JComponent view, String title, String reference, IniFileModel ini, String helpKey) {
         JPanel card = new JPanel();
         String shown = title == null ? "" : title;
         card.setName(shown);
-        Card parts = prepareTitledCard(card, shown, reference, ini);
+        Card parts = prepareTitledCard(card, shown, reference, ini, helpKey);
         parts.body.setLayout(new BorderLayout());
         parts.body.add(view, BorderLayout.CENTER);
         return card;
@@ -1238,6 +1244,20 @@ public class CalibrationDialogWidget {
 
     private void renderField(JPanel container, DialogModel.Field field, IniFileModel iniFileModel,
                               ConfigurationImage ci, int fieldLabelWidth, int fieldEditorWidth) {
+        Integer pcStringLength = iniFileModel.getPcStringVariables().get(field.getKey());
+        if (pcStringLength != null) {
+            JTextField editor = new JTextField(Math.min(pcStringLength, 32));
+            JTextField previous = pcStringEditors.putIfAbsent(field.getKey(), editor);
+            if (previous != null) {
+                editor.setDocument(previous.getDocument());
+            }
+            JPanel row = CalibrationFieldFactory.createPcStringRow(field, editor, pcStringLength);
+            registerFieldExpressions(row, field, iniFileModel, ci);
+            row.putClientProperty(FIELD_KEY, field.getKey());
+            container.add(row);
+            return;
+        }
+
         String uiName = field.getUiName();
         if (headerLinkBorder != null && CalibrationFieldFactory.isLinkOnly(uiName)
             && !iniFileModel.findIniField(field.getKey()).isPresent()) {
@@ -1278,7 +1298,7 @@ public class CalibrationDialogWidget {
             try {
                 return CalibrationFieldFactory.createFieldRow(
                     field, value, ci, workingImage, onChange, onShowInPinout,
-                    fieldLabelWidth, fieldEditorWidth, helpText);
+                    fieldLabelWidth, fieldEditorWidth, helpText, iniFileModel);
             } catch (OrdinalOutOfRangeException e) {
                 log.warn("Skipping field " + field.getKey() + " with out-of-range ordinal: " + e.getMessage());
                 return CalibrationFieldFactory.createLabelRow(field);
@@ -1491,6 +1511,7 @@ public class CalibrationDialogWidget {
     }
 
     private void clearLiveComponents() {
+        pcStringEditors.clear();
         for (IndicatorPanel indicatorPanel : indicatorPanels) {
             indicatorPanel.destroy();
         }
@@ -1706,7 +1727,7 @@ public class CalibrationDialogWidget {
             curveTitle = null;
             JComponent view = createCurveView(iniFileModel, curve, notifyEdit, true);
             String title = curveTitle != null ? curveTitle : curve.getTitle();
-            JComponent content = growsWithWindow(titledCard(view, title, curve.getTopicHelp(), iniFileModel));
+            JComponent content = growsWithWindow(titledCard(view, title, curve.getTopicHelp(), iniFileModel, panel.getPanelName()));
             CalibrationFieldFactory.applyStyle(content);
             content.setAlignmentX(Component.LEFT_ALIGNMENT);
             markPanelBlock(content);
@@ -1719,7 +1740,7 @@ public class CalibrationDialogWidget {
             viewportPane.fillWidth = true;
             JComponent content = withVeGenerator(createTableView(iniFileModel, table, notifyEdit,
                 TablePages.isMap3d(iniFileModel, panel.getPanelName()), true), table, iniFileModel);
-            content = growsWithWindow(titledCard(content, table.getTitle(), table.getTopicHelp(), iniFileModel));
+            content = growsWithWindow(titledCard(content, table.getTitle(), table.getTopicHelp(), iniFileModel, panel.getPanelName()));
             CalibrationFieldFactory.applyStyle(content);
             content.setAlignmentX(Component.LEFT_ALIGNMENT);
             markPanelBlock(content);
@@ -1735,9 +1756,10 @@ public class CalibrationDialogWidget {
         String subLayoutHint = subDialog != null ? subDialog.getLayoutHint() : null;
         // [tag:panel_header] a titled panel's header line holds its links, About and panel buttons
         Card card = subDialog != null && isTitled(subDialog)
-            ? prepareTitledCard(panelWidget, displayName(subDialog), subDialog.getTopicHelp(), iniFileModel) : null;
+            ? prepareTitledCard(panelWidget, displayName(subDialog), subDialog.getTopicHelp(), iniFileModel, subDialog.getKey()) : null;
         JPanel body = card != null ? card.body
-            : prepareTopicHelp(panelWidget, subDialog == null ? null : subDialog.getTopicHelp(), iniFileModel);
+            : prepareTopicHelp(panelWidget, subDialog == null ? null : subDialog.getTopicHelp(), iniFileModel,
+                subDialog == null ? null : subDialog.getKey(), subDialog == null ? null : displayName(subDialog));
         applyLayout(body, subLayoutHint);
 
         if (subDialog != null) {
@@ -2088,10 +2110,12 @@ public class CalibrationDialogWidget {
         }
     }
 
+    private static final Pattern COMMAND_VARIABLE = Pattern.compile(Pattern.quote("\\$") + "([A-Za-z_][A-Za-z0-9_]*)");
+
     /**
      * Returns a Runnable that, when invoked on the EDT, looks up the command's binary payload in
-     * {@code [ControllerCommands]}, decodes {@code \xNN} escapes, and submits it to the ECU on the
-     * IO thread. Falls back to TS_EXECUTE text if the command is not found in the table.
+     * {@code [ControllerCommands]}, resolves PC strings, decodes binary escapes in the template,
+     * and submits it to the ECU on the IO thread.
      */
     private Runnable buildCommandExecutor(String commandName) {
         return () -> {
@@ -2102,7 +2126,10 @@ public class CalibrationDialogWidget {
             IniFileModel ini = uiContext.iniFileState.getIniFileModel();
             String payloadStr = ini != null ? ini.getControllerCommands().get(commandName) : null;
             if (payloadStr != null) {
-                byte[] raw = decodeIniCommandBytes(payloadStr);
+                byte[] raw = resolveCommandBytes(payloadStr, ini);
+                if (raw == null) {
+                    return;
+                }
                 if (raw.length < 1) {
                     log.warn("Empty payload for command: " + commandName);
                     return;
@@ -2117,6 +2144,35 @@ public class CalibrationDialogWidget {
                 log.warn("Command not found in [ControllerCommands]: " + commandName);
             }
         };
+    }
+
+    private byte[] resolveCommandBytes(String template, IniFileModel ini) {
+        Matcher matcher = COMMAND_VARIABLE.matcher(template);
+        ByteArrayOutputStream command = new ByteArrayOutputStream(template.length());
+        int start = 0;
+        while (matcher.find()) {
+            String name = matcher.group(1);
+            if (!ini.getPcStringVariables().containsKey(name)) {
+                continue;
+            }
+            JTextField editor = pcStringEditors.get(name);
+            if (editor == null) {
+                log.warn("PC string editor is unavailable for controller command: " + name);
+                return null;
+            }
+            String value = editor.getText();
+            if (value.isBlank() || !value.chars().allMatch(character -> character >= 32 && character <= 126)) {
+                editor.putClientProperty("JComponent.outline", "error");
+                editor.requestFocusInWindow();
+                return null;
+            }
+            editor.putClientProperty("JComponent.outline", null);
+            command.writeBytes(decodeIniCommandBytes(template.substring(start, matcher.start())));
+            command.writeBytes(value.getBytes(StandardCharsets.US_ASCII));
+            start = matcher.end();
+        }
+        command.writeBytes(decodeIniCommandBytes(template.substring(start)));
+        return command.toByteArray();
     }
 
     /**

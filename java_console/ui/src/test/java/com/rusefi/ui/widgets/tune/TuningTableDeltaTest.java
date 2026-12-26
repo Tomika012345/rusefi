@@ -60,6 +60,34 @@ class TuningTableDeltaTest {
         });
     }
 
+    /**
+     * #10873 [tag:table_cell_range] Δ past the table's range stops at its INI min/max instead of
+     * wrapping around in the stored integer, where −1 would read back as 255.
+     */
+    @Test
+    void subtractPastTheMinimumStopsAtTheMinimum() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            TuningTableView view = view(new Node(), "table");
+            JTable table = view.getTableForTests();
+            selectAll(table);
+            view.getDeltaFieldForTests().setText("3");
+            pressKey(table, "typed -");
+            // 1 - 3 = -2 and 2 - 3 = -1 stop at the minimum 0
+            assertArrayEquals(new Double[][]{{0.0, 0.0}, {0.0, 1.0}}, stored(values));
+            view.getDeltaFieldForTests().setText("300");
+            pressKey(table, "typed +");
+            assertArrayEquals(new Double[][]{{255.0, 255.0}, {255.0, 255.0}}, stored(values), "and at the maximum");
+            assertEquals("255", table.getValueAt(0, 1), "The cell shows what is stored");
+
+            TuningTableView fineView = view(new Node(), "fineTable");
+            selectAll(fineView.getTableForTests());
+            fineView.getDeltaFieldForTests().setText("200");
+            pressKey(fineView.getTableForTests(), "typed +");
+            assertArrayEquals(new Double[][]{{100.0, 100.0}, {100.0, 100.0}}, stored(fine),
+                "A float table stops at its INI maximum");
+        });
+    }
+
     @Test
     void buttonsMatchTheKeys() throws Exception {
         SwingUtilities.invokeAndWait(() -> {

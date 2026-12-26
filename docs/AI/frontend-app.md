@@ -544,6 +544,12 @@ Lua Scripting has a separate write path from ordinary tune edits. Its
 finds the `luaScript` string field in the active INI. On older layouts it
 can read the script from the page-0 image already loaded for Tuning; when
 the field is on a secondary page it reads that page directly from the ECU.
+Returning to an open Lua tab requests a fresh read on the communication worker.
+Clean text updates from the ECU; unsaved edits are preserved. Responses are
+accepted only for the active live connection and an unchanged document revision,
+so an older read cannot replace text after an edit, acknowledged write or session
+change. Offline and tune-review sessions do not trigger ECU reads. Read/write
+failures appear in the Lua messages panel.
 **Write to ECU** writes the padded script bytes to the field's page in
 ECU RAM and sends a Lua reset command so the running VM reloads the script.
 That action does not issue a settings burn. This matters when diagnosing
@@ -596,6 +602,12 @@ name and refuses a log lacking any of `time`, `rpm`, `clt`, `tps`,
 `vehicle_speed`, `etb_duty` or a trigger error counter. The block
 timestamps do not count as time there. The Full profile records all of
 them; a reduced logging profile is accepted only if it keeps those channels.
+
+When the INI supports [SD profiles](sd_card_logging.md#tuner-logging-profiles-and-sd-fields),
+the logging profile editor can apply the highlighted profile to the working
+tune through `UIContext.applyTuneEdit`. The tune stores a snapshot, so later
+profile edits require applying it again. The laptop recording selection stays
+independent. Use **Burn** to save the selection on compatible firmware.
 
 The [`LogViewerHost`](../../java_console/ui/src/main/java/com/rusefi/ui/logview/LogViewerHost.java)
 opens `.mlg` and `.msl` files through its button, Ctrl+O, file drop, or

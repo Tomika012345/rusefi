@@ -53,6 +53,12 @@ public class LuaScriptPanel {
     private final MessagesPanel mp;
     private final Consumer<Runnable> submitCommunicationTask;
     private final Consumer<String> commandWriter;
+    private final JButton writeButton;
+    private final JButton moreButton;
+    /** EDT only: the connection whose script the editor has received. */
+    private BinaryProtocol contentLoadedFor;
+    /** EDT only: the connection whose first script read is pending, null when not waiting. */
+    private BinaryProtocol waitingFor;
 
     public LuaScriptPanel(UIContext context, Node config) {
         this(context, config, task -> context.getLinkManager().submit(task),
@@ -68,7 +74,7 @@ public class LuaScriptPanel {
         this.commandWriter = commandWriter;
         command = AnyCommand.createField(context, config, true, false);
 
-        JButton writeButton = TuneControlIcons.iconButton(WRITE, TuneControlIcons.pen(TuneControlIcons.TOOLBAR_SIZE),
+        writeButton = TuneControlIcons.iconButton(WRITE, TuneControlIcons.pen(TuneControlIcons.TOOLBAR_SIZE),
             "Send the script to the ECU and restart Lua; lost at power off until burned");
         writeButton.putClientProperty(FlatClientProperties.STYLE_CLASS, TuneControlIcons.WRITE_STYLE);
         writeButton.setPreferredSize(new Dimension(JoinedButtons.HEIGHT, JoinedButtons.HEIGHT));
@@ -102,6 +108,8 @@ public class LuaScriptPanel {
                     return;
                 }
                 try {
+                    bp.setSaveProgressListener(message -> MessagesCentral.getInstance().postMessage(
+                        LuaScriptPanel.class, message));
                     StringIniField field = getLuaScriptField(bp);
                     if (field == null) {
                         throw new IllegalStateException("The ECU's INI does not define a Lua page.");
@@ -119,12 +127,16 @@ public class LuaScriptPanel {
                     }
                 } catch (RuntimeException ex) {
                     MessagesCentral.getInstance().postMessage(LuaScriptPanel.class,
-                        "Failed to burn Lua: " + ex.getMessage());
+                        ex instanceof com.rusefi.binaryprotocol.TrackedSaveClient.UnconfirmedSaveException
+                            || ex instanceof BinaryProtocol.SavedTuneChangedException
+                            ? ex.getMessage() : "Failed to burn Lua: " + ex.getMessage());
+                } finally {
+                    bp.setSaveProgressListener(null);
                 }
             });
         });
 
-        JButton moreButton = new JButton(MORE);
+        moreButton = new JButton(MORE);
         moreButton.setToolTipText("Format, reset Lua, reload the script from disk, working folder");
         moreButton.addActionListener(event -> createMoreMenu().show(moreButton, 0, moreButton.getHeight()));
 
@@ -160,7 +172,7 @@ public class LuaScriptPanel {
                     ? context.getCurrentConfigurationImage()
                     : context.getWorkingSecondaryTunePages().get(field.getPageIndex());
                 if (page != null) {
-                    setTextIfUnmodified(scriptFrom(page, field));
+                    setTextIfUnmodified(scriptFrom(page, field), scriptText.getTextRevision());
                 }
             }
         }
@@ -173,24 +185,14 @@ public class LuaScriptPanel {
         mp.getMessagesScroll().setBorder(BorderFactory.createEmptyBorder());
         messagesPanel.add(BorderLayout.CENTER, mp.getMessagesScroll());
 
-        // addAndFireListener (not addListener): the Lua tab is usually opened AFTER the ECU is
-        // already connected, so a plain listener would miss the connect event and never read the
-        // script, leaving the editor blank. Firing immediately reads the current script on open.
+        // addAndFireListener: the first construction may happen after the ECU is already connected.
         connectionListenerRegistrar.accept(isConnected -> {
             if (!isConnected) {
+                // no reply will come from a closed connection
+                runOnEdt(() -> setWaitingFor(null));
                 return;
             }
-
-            // readFromECU() does live ECU I/O (the Lua script lives on its own TS page now), which
-            // must run on the communication thread — not the EDT — or executeCommand() throws
-            // "Communication on wrong thread"
-            submitCommunicationTask.accept(() -> {
-                try {
-                    readFromECU();
-                } catch (Throwable e) {
-                    log.error("Unexpected" + e, e);
-                }
-            });
+            requestReadFromECU();
         });
 
         JSplitPane centerPanel = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, scriptPanel, messagesPanel);
@@ -325,8 +327,8 @@ public class LuaScriptPanel {
         }
     }
 
-    private void setTextIfUnmodified(String luaScript) {
-        Runnable update = () -> scriptText.setTextIfUnmodified(luaScript);
+    private void setTextIfUnmodified(String luaScript, long expectedRevision) {
+        Runnable update = () -> scriptText.setTextIfUnmodified(luaScript, expectedRevision);
         if (SwingUtilities.isEventDispatchThread()) {
             update.run();
         } else {
@@ -351,31 +353,90 @@ public class LuaScriptPanel {
         return e -> {
             if (command != null)
                 command.requestFocus();
+            requestReadFromECU();
         };
     }
 
-    void readFromECU() {
+    private void requestReadFromECU() {
         BinaryProtocol bp = context.getBinaryProtocol();
+        if (!isLiveSession(bp)) {
+            return;
+        }
+        long expectedRevision = scriptText.getTextRevision();
+        // queued before the read is submitted, so it always precedes the read's own EDT update
+        runOnEdt(() -> {
+            if (contentLoadedFor != bp && !scriptText.isModified()) {
+                setWaitingFor(bp);
+            }
+        });
+        submitCommunicationTask.accept(() -> readFromECU(bp, expectedRevision));
+    }
 
-        if (bp == null) {
-            return;
-        }
+    /**
+     * The first read of a connection's script can take a while (lazily built tab, large Lua page):
+     * until it ends the editor is read-only and says so, and nothing can be written over the ECU's script.
+     */
+    private void setWaitingFor(BinaryProtocol bp) {
+        waitingFor = bp;
+        boolean waiting = bp != null;
+        scriptText.setWaitingForContent(waiting);
+        writeButton.setEnabled(!waiting);
+        moreButton.setEnabled(!waiting);
+    }
 
-        StringIniField luaScript = getLuaScriptField(bp);
-        if (luaScript == null) {
-            return;
-        }
+    private void finishWaitingFor(BinaryProtocol bp) {
+        runOnEdt(() -> {
+            if (waitingFor == bp) {
+                setWaitingFor(null);
+            }
+        });
+    }
 
-        if (luaScript.getPageIndex() == 0 && bp.getControllerConfiguration() == null) {
-            log.info("readFromECU: page 0 branch but no configuration image");
+    private static void runOnEdt(Runnable update) {
+        if (SwingUtilities.isEventDispatchThread()) {
+            update.run();
+        } else {
+            SwingUtilities.invokeLater(update);
+        }
+    }
+
+    void readFromECU() {
+        readFromECU(context.getBinaryProtocol(), scriptText.getTextRevision());
+    }
+
+    private void readFromECU(BinaryProtocol bp, long expectedRevision) {
+        if (!isLiveSession(bp)) {
+            finishWaitingFor(bp);
             return;
         }
-        String script = readScript(bp, luaScript);
-        if (script == null) {
-            log.info("readFromECU: readFromPage returned null for page=" + luaScript.getDisplayPage());
-            return;
+        try {
+            StringIniField field = getLuaScriptField(bp);
+            if (field == null) {
+                throw new IllegalStateException("The ECU's INI does not define a Lua page.");
+            }
+            String script = readScript(bp, field);
+            if (script == null) {
+                throw new IllegalStateException("Unable to read the Lua script from the ECU.");
+            }
+            SwingUtilities.invokeLater(() -> {
+                if (isLiveSession(bp)) {
+                    scriptText.setTextIfUnmodified(script, expectedRevision);
+                    contentLoadedFor = bp;
+                }
+                finishWaitingFor(bp);
+            });
+        } catch (RuntimeException e) {
+            if (context.getBinaryProtocol() == bp) {
+                postLuaError("Failed to read Lua: ", e);
+            }
+            // editable again: the failure is in Output, and the next tab selection or connect retries
+            finishWaitingFor(bp);
         }
-        setTextIfUnmodified(script);
+    }
+
+    private boolean isLiveSession(BinaryProtocol bp) {
+        return bp != null && context.getBinaryProtocol() == bp && !bp.isClosed()
+            && !context.isOfflineMode() && !context.isTuneReviewInProgress();
     }
 
     /**
@@ -430,31 +491,51 @@ public class LuaScriptPanel {
     private void writeScriptToEcu() {
         String script = getScript();
         BinaryProtocol bp = context.getBinaryProtocol();
+        if (scriptText.isWaitingForContent()) {
+            return;
+        }
         if (bp == null || context.isOfflineMode() || context.isTuneReviewInProgress()) {
             return;
         }
         StringIniField field = getLuaScriptField(bp);
         if (field == null) {
-            log.error("luaScript field not found in .ini — cannot write");
+            postLuaError("Failed to write Lua: ",
+                new IllegalStateException("The ECU's INI does not define a Lua page."));
             return;
         }
         byte[] paddedScript = getScriptBytes(field, script);
         // Legacy firmware keeps Lua in the main tune: later tune uploads must retain this edit.
         if (field.getPageIndex() == 0 && !context.applyTuneEdit(image ->
                 System.arraycopy(paddedScript, 0, image.getContent(), field.getOffset(), paddedScript.length))) {
-            log.error("Cannot edit the active tune — Lua script was not sent");
+            postLuaError("Failed to write Lua: ", new IllegalStateException("Cannot edit the active tune."));
             return;
         }
 
         submitCommunicationTask.accept(() -> {
-            if (context.getBinaryProtocol() != bp || bp.isClosed()
-                    || context.isOfflineMode() || context.isTuneReviewInProgress()) {
+            if (!isLiveSession(bp)) {
                 return;
             }
             try {
                 ConfigurationImage before = readSecondaryTunePage(bp, field);
-                log.info("Sending " + field + " page=" + field.getDisplayPage());
-                bp.writeInBlocks(paddedScript, 0, field.getOffset(), paddedScript.length, field.getPageIndex());
+                int first = 0;
+                int end = paddedScript.length;
+                if (before != null) {
+                    byte[] current = before.getContent();
+                    while (first < end && current[field.getOffset() + first] == paddedScript[first]) {
+                        first++;
+                    }
+                    while (end > first && current[field.getOffset() + end - 1] == paddedScript[end - 1]) {
+                        end--;
+                    }
+                }
+                // The full secondary-page read supplies a fresh comparison. Preserve
+                // the zero-filled field, including any old suffix, without blocking
+                // telemetry and queued commands on an unchanged 40 KB tail.
+                if (first < end) {
+                    log.info("Sending " + (end - first) + " changed Lua bytes at offset "
+                        + (field.getOffset() + first) + " page=" + field.getDisplayPage());
+                    bp.writeInBlocks(paddedScript, first, field.getOffset() + first, end - first, field.getPageIndex());
+                }
                 ConfigurationImage after = before == null ? null : before.clone();
                 if (after != null) {
                     System.arraycopy(paddedScript, 0, after.getContent(), field.getOffset(), paddedScript.length);
@@ -470,7 +551,10 @@ public class LuaScriptPanel {
                     }
                 });
             } catch (RuntimeException e) {
-                log.error("Failed to write Lua script", e);
+                // A failed write may itself close the stream.
+                if (context.getBinaryProtocol() == bp) {
+                    postLuaError("Failed to write Lua: ", e);
+                }
             }
         });
         // resume messages on 'write new script to ECU'
@@ -495,6 +579,12 @@ public class LuaScriptPanel {
             }
         }
         return null;
+    }
+
+    private static void postLuaError(String prefix, RuntimeException e) {
+        String detail = e.getMessage();
+        MessagesCentral.getInstance().postMessage(LuaScriptPanel.class,
+            prefix + (detail == null ? e.getClass().getSimpleName() : detail));
     }
 
     private static byte @NotNull [] getScriptBytes(StringIniField luaScript, String script) {

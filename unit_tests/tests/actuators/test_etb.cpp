@@ -913,6 +913,37 @@ TEST(etb, dcWastegateDisabledWithInvalidOutput) {
 	EXPECT_EQ((uint8_t)EtbState::NoOutput, etb.state);
 }
 
+TEST(etb, wastegateEngineStoppedCutoffIsOptional) {
+	EngineTestHelper eth(engine_type_e::TEST_ENGINE);
+	StrictMock<MockMotor> motor;
+	pid_s pid = {};
+	pid.pFactor = 1;
+	pid.minValue = -100;
+	pid.maxValue = 100;
+	setLinearCurve(config->dcWastegateBiasValues, 0, 0);
+	Sensor::setMockValue(SensorType::WastegatePosition, 40);
+	Sensor::setMockValue(SensorType::Rpm, 0);
+	setTimeNowUs(2'000'000);
+
+	EtbController etb;
+	etb.init(DC_Wastegate, &motor, &pid, nullptr);
+	etb.setWastegatePosition(70);
+
+	::testing::InSequence sequence;
+	EXPECT_CALL(motor, enable());
+	EXPECT_CALL(motor, set(::testing::FloatEq(0.3f)));
+	etb.update();
+
+	engineConfiguration->disableEwgWhenEngineStopped = true;
+	EXPECT_CALL(motor, disable(_));
+	etb.update();
+
+	Sensor::setMockValue(SensorType::Rpm, 1000);
+	EXPECT_CALL(motor, enable());
+	EXPECT_CALL(motor, set(::testing::FloatEq(0.3f)));
+	etb.update();
+}
+
 // Time spent not commanding the throttle (paused, disabled with the engine stopped, autotune)
 // is not jam time: once control resumes, a jam needs the position error to last for the timeout.
 TEST(etb, jamTimerRestartsAfterThrottleWasNotCommanded) {
@@ -1086,4 +1117,53 @@ TEST(etb, tractionControlEtbDrop) {
 	Sensor::setMockValue(SensorType::WheelSlipRatio, 1.2f);
 
 	EXPECT_EQ(62, etb.getSetpoint().value_or(-1));
+}
+
+// Mock sensors report zero raw voltage, so open and closed captures are identical:
+// the throttle "did not move".
+TEST(etb, autoCalibrateNoMovement) {
+	EngineTestHelper eth(engine_type_e::TEST_ENGINE);
+
+	Sensor::setMockValue(SensorType::AcceleratorPedal, 0.0f, true);
+	Sensor::setMockValue(SensorType::Tps1Primary, 0);
+	Sensor::setMockValue(SensorType::Tps1, 0.0f, true);
+
+	// the real controller implements auto calibration; drive it with a mock motor
+	initElectronicThrottle();
+	IEtbController* dut = engine->etbControllers[0];
+	ASSERT_NE(nullptr, dut);
+
+	StrictMock<MockMotor> motor;
+	ASSERT_TRUE(dut->init(DC_Throttle1, &motor, &engineConfiguration->etb, nullptr));
+
+	engineConfiguration->tpsMin = 111;
+	engineConfiguration->tpsMax = 999;
+
+	etbAutocal(DC_Throttle1, /*reportToTs*/false);
+
+	// Start: drive open
+	EXPECT_CALL(motor, set(0.5f)).WillOnce(Return(true));
+	EXPECT_CALL(motor, enable());
+	dut->update();
+
+	// Open -> drive closed
+	advanceTimeUs(1100000);
+	EXPECT_CALL(motor, set(-0.5f)).WillOnce(Return(true));
+	dut->update();
+
+	// Close -> evaluate result
+	advanceTimeUs(1100000);
+	EXPECT_CALL(motor, disable(_));
+	EXPECT_NO_FATAL_ERROR(dut->update());
+
+	// soft error: reported as a warning, firmware keeps running
+	EXPECT_FALSE(hasFirmwareError());
+	EXPECT_TRUE(engine->engineState.warnings.isWarningNow(ObdCode::OBD_TPS_Configuration));
+
+	// calibration is not applied
+	EXPECT_EQ(111, engineConfiguration->tpsMin);
+	EXPECT_EQ(999, engineConfiguration->tpsMax);
+
+	// do not leave the mock motor in the static controller
+	resetElectronicThrottleForUnitTest();
 }

@@ -121,6 +121,52 @@ class SettingsMenuTreeTest {
         });
     }
 
+    /** A page's command buttons are searched like its settings: "reboot" finds the "Reboot ECU" button. */
+    @Test
+    void commandButtonNamesAreSearched() throws Throwable {
+        String text = "[Constants]\npage = 1\n"
+            + "idleMode = bits, U08, 0, [0:0], \"Open loop\", \"Closed loop\"\n"
+            + "[ControllerCommands]\n"
+            + "cmd_reset_controller = \"Z\\x00\\xbb\\x00\\x00\"\n"
+            + "[Menu]\n"
+            + "menu = \"Controller\"\n"
+            + "subMenu = ecuTools, \"ECU tools\"\n"
+            + "[UserDefined]\n"
+            + "dialog = ecuTools, \"ECU tools\"\n"
+            + "commandButton = \"Reboot ECU\", cmd_reset_controller\n";
+        IniFileMetaInfo meta = mock(IniFileMetaInfo.class);
+        when(meta.getnPages()).thenReturn(1);
+        when(meta.getPageSize(0)).thenReturn(8);
+        when(meta.getSignature()).thenReturn("menu-tree-test");
+        IniFileModel ini = IniFileReaderUtil.readIniFile(IniFileReaderUtil.read(
+            new ByteArrayInputStream(text.getBytes(StandardCharsets.US_ASCII))), "menu-tree-test.ini", meta);
+        assertEquals("Reboot ECU", ini.getDialogs().get("ecuTools").getCommandsOfCurrentDialog().get(0).getUiName(),
+            "the page does have the button");
+
+        SwingUtilities.invokeAndWait(() -> {
+            SettingsMenuTree menuTree = new SettingsMenuTree(() -> ini);
+            JTree tree = menuTree.getTree();
+
+            menuTree.filter("tools");
+            assertEquals(1, ((DefaultMutableTreeNode) tree.getModel().getRoot()).getChildCount(),
+                "the page is found by its name");
+
+            menuTree.filter("reboot");
+            DefaultMutableTreeNode filtered = (DefaultMutableTreeNode) tree.getModel().getRoot();
+            assertEquals(1, filtered.getChildCount(), "the menu holding the button's page");
+            DefaultMutableTreeNode page = (DefaultMutableTreeNode) filtered.getChildAt(0).getChildAt(0);
+            assertEquals("ecuTools", ((SubMenuModel) page.getUserObject()).getKey());
+            assertEquals(1, page.getChildCount());
+            SettingsMenuTree.SettingRow button = (SettingsMenuTree.SettingRow)
+                ((DefaultMutableTreeNode) page.getChildAt(0)).getUserObject();
+            assertEquals("Reboot ECU", button.getLabel());
+            assertNull(button.getFieldKey(), "a button opens its page, there is no setting to go to");
+            assertEquals("ecuTools", button.getPage().getKey());
+            assertSame(button, ((DefaultMutableTreeNode) menuTree.bestMatch("reboot").getLastPathComponent())
+                .getUserObject(), "Enter opens the page of the button");
+        });
+    }
+
     /** Pages whose names share words, in two menus and a group; Idle PID needs closed loop. */
     private static IniFileModel searchIni() throws Throwable {
         String text = "[Constants]\npage = 1\n"

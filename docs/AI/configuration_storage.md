@@ -74,9 +74,11 @@ build (e.g. microrusefi with external W25Q flash). In hybrids the split is:
 the SD backend registers/unregisters at runtime as the card comes and goes
 (`sdCardGetCurrentMode() == SD_MODE_ECU` gates `isReady()`).
 
-`storageWrite(id, ...)` / `storageRead(id, ...)` iterate **all** registered,
-ready backends that claim the id (`isIdSupported`). Writes go to every such
-backend (mirroring); the call reports `Ok` if at least one backend succeeded.
+`storageWrite(id, ...)` / `storageRead(id, ...)` iterate registered,
+ready backends that claim the id (`isIdSupported`). Writes go to every
+eligible backend; the call reports `Ok` if at least one backend succeeded.
+Standalone extra-page writes skip raw internal flash when the board has
+already registered external MFS before `initStorage()` starts the manager.
 Reads also iterate all backends - a later backend's successful read overwrites
 the buffer, so with both INT_FLASH and MFS holding a copy the MFS copy
 (higher `StorageType` index) effectively wins.
@@ -104,6 +106,73 @@ Reboot coordination: `storageIsBusy()` reports queued-or-in-flight work
 `STORAGE_WAIT_IDLE_TIMEOUT_MS` (10 s) sized to cover a double-copy settings
 write plus MFS worst-case garbage collection. Builds without any storage get
 link-time stubs so reboot paths still work.
+
+## Tracked tune saves
+
+`SAVE_BEGIN_V1` (`s`) and `SAVE_STATUS_V1` (`v`) are optional CRC-framed
+binary commands. Legacy `B` and its subsequent settings-CRC handshake retain
+their existing behavior. A legacy Burn ACK and RAM CRC do not confirm storage
+completion. Builds without configuration storage reject the extension with
+`TS_RESPONSE_UNRECOGNIZED_COMMAND`.
+
+All integers below are unsigned and explicitly big-endian, independent of the
+controller ABI. Offsets exclude the command byte or response status byte.
+
+| Request | Fields in wire order |
+|---|---|
+| `SAVE_BEGIN_V1`, 28 bytes | boot token u64, request ID u64, expected previous generation u32, TS page ID u32, expected whole-page RAM CRC32 u32 |
+| `SAVE_STATUS_V1`, 16 bytes | boot token/discovery nonce u64, request ID u64 |
+
+A successful response starts with `TS_RESPONSE_OK` and has a 32-byte body:
+version u8 (`1`), state u8, result u8, flags u8, boot token u64, request ID u64,
+generation u32, page ID u32, saved-page CRC32 u32. Flag bit 0 requires a refresh
+because validation corrected the tune; other flag bits are reserved.
+
+States are unknown=0, queued=1, writing=2, saved=3, failed=4, cancelled=5.
+Result values are defined by `TuneSaveResult` in `tracked_save.h`. Queued with
+`Deferred` means the engine/board write gate postpones the write. A timeout in
+the client does not cancel queued or executing work.
+
+Discovery uses request ID zero and a fresh nonzero nonce. The first discovery
+seeds a boot-session token in RAM; subsequent discoveries return that immutable
+token and the latest generation. A fresh nonce on reconnect detects a reset
+without requiring board-specific RTC, RNG or backup registers. Queries for a
+nonzero request never initialize a missing boot session. Tokens identify
+operations; they provide no authentication.
+
+Acceptance reserves the operation before replying and blocks conflicting TS
+mutations through queued and writing states. BEGIN checks the RAM CRC before
+validation, applies main-page settings, captures the validated page CRC and
+queues the storage job without the legacy two-second CRC wait. RAM-backed
+reads, telemetry, text and save-status requests remain available. The worker
+rechecks the accepted tune before writing; intervening internal changes cancel
+it. It reports saved only after the write returns success. Each tracked job has
+one attempt; a failure is terminal, whereas engine-running deferral remains queued.
+Legacy tune writes defer behind a tracked operation.
+
+The manager retains the latest eight results. Repeating an identical BEGIN
+returns its existing result without validating or writing again. Different
+arguments with the same request ID are rejected. The expected previous
+generation also rejects retries whose detailed record was evicted, so stale
+requests cannot silently start another flash write. Generations do not wrap.
+Unknown/evicted requests and changed boot tokens cannot establish persistence.
+
+`TrackedSaveClient` is owned by `LinkManager`, so pending operation identity
+survives connection replacement. Only an explicit unrecognized-command reply
+enables legacy fallback. Supporting local connections poll at 250 ms intervals
+for up to 60 seconds, service telemetry/text on the communication thread, and
+hold subsequent mutations until the result is known. Reconnect recovery queries
+the original request and never replays BEGIN. The UI advances only the submitted
+revision's burned baseline after success; newer edits remain dirty. Corrected
+pages are reloaded and checked against the saved CRC before being adopted.
+Remote-support operators retain the legacy command path.
+
+[tag:legacy_burn_vs_tracked_save] Console saves (`BinaryProtocol.burn()`,
+`burnPage()`, `LuaService`) prefer the tracked protocol; `savePage()` is the only
+place that chooses. `BurnCommand.execute()` sends only legacy `B`, matching
+TunerStudio: it saves whatever is in ECU RAM. A tracked page-0 save sends the CRC
+of the console's cached image, so it is rejected with `CrcMismatch` when ECU RAM
+changed without the console, for example by a `set engine_type` command.
 
 ## Settings write and read (`flash_main.cpp`)
 
@@ -138,6 +207,16 @@ engine-running write deferral, or ignition-off diagnostic grace period.
 timestamp and prints `BURN TOOK <duration>ms` when the elapsed milliseconds
 exceed 5000, including failed saves. The logging threshold remains five
 seconds regardless of the board's watchdog grace period.
+
+Boards using `EFI_FLASH_SERVICE` provide the nonblocking
+`boardSettingsFlashBusy()` hook. While it reports busy, the normal TunerStudio
+channel serves live telemetry and `R`/`READ32` requests for RAM-backed settings,
+scatter offsets, trims, secondary tables and Lua. Storage-image reads, unknown
+pages, writes, burns, CRC requests and console commands return busy (`0x81`).
+Truncated read requests cannot qualify as RAM reads. To bracket a save on the
+bench, probe the settings CRC rather than assuming a page read will fail.
+The board still owns flash scheduling, locking and the busy flag; boards without
+this opt-in retain their existing dispatch behavior.
 
 `readConfiguration()` reads the first copy, validates CRC + version + size,
 falls back to the backup copy on any failure. `readFromFlash()` then maps the
@@ -187,8 +266,12 @@ Consequences of sharing the sector:
   need another enabled and ready backend, normally SD; without one, extra
   pages revert to defaults after reboot.
 
-On MFS/SD boards (and the simulator), `burnExtraFlashPage(id)` writes just
-that record directly to all backends.
+On hybrid hardware with early MFS, `burnExtraFlashPage(id)` writes only the requested
+record to MFS. If MFS is unavailable, tracked saves report `NoStorage`
+and legacy requests wait for storage. A full settings burn still refreshes
+the internal slots. Booting without MFS can therefore load the last full
+burn's data. Deferred registration retains the original mirroring policy:
+MFS may still be unavailable at `loadExtraPages()` on the next boot.
 
 `resetExtraPages()` is called from `resetConfigurationExt()` so every config
 reset (preset apply, version mismatch, CRC failure) regenerates extra pages

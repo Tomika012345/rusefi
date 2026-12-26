@@ -12,6 +12,41 @@
 #include "extra_flash_pages.h"
 #include "flash_main.h"
 #include "board_overrides.h"
+#include "tracked_save.h"
+
+static TrackedTuneSave trackedTuneSave;
+
+TuneSaveStatus storageTuneSaveStatus(uint64_t nonce, uint64_t request) {
+#if EFI_PROD_CODE || EFI_SIMULATOR
+	chibios_rt::CriticalSectionLocker lock;
+#endif
+	return trackedTuneSave.status(nonce, request);
+}
+
+TuneSaveStatus storageBeginTuneSave(uint64_t boot, uint64_t request, uint32_t previous, uint32_t page, uint32_t crc) {
+#if EFI_PROD_CODE || EFI_SIMULATOR
+	chibios_rt::CriticalSectionLocker lock;
+#endif
+	return trackedTuneSave.begin(boot, request, previous, page, crc);
+}
+
+void storageUpdateTuneSave(uint32_t generation, TuneSaveState state, TuneSaveResult result, uint32_t crc, bool refresh) {
+#if EFI_PROD_CODE || EFI_SIMULATOR
+	chibios_rt::CriticalSectionLocker lock;
+#endif
+	trackedTuneSave.update(generation, state, result, crc, refresh);
+}
+
+bool storageTuneSaveBusy() {
+#if EFI_PROD_CODE || EFI_SIMULATOR
+	chibios_rt::CriticalSectionLocker lock;
+#endif
+	return trackedTuneSave.busy();
+}
+
+#if EFI_UNIT_TEST
+void resetTrackedTuneSaveForUnitTest() { trackedTuneSave = {}; }
+#endif
 
 #if EFI_CONFIGURATION_STORAGE
 #include "mpu_util.h"
@@ -106,11 +141,21 @@ chibios_rt::Mailbox<msg_t, 16> storageManagerMb;
 #define MSG_CMD_UNREG		(5)
 
 #define MSG_CMD_WRITE_VALIDATED_TUNE (6)
+#define MSG_CMD_WRITE_TRACKED_TUNE (7)
 #define MSG_ID_MASK		0x1f
 
 chibios_rt::Mutex tuneSaveMutex;
 // Protected by tuneSaveMutex. A record ID in the mailbox carries no tune bytes.
 static uint32_t validatedTuneWrites = 0;
+static uint32_t pendingTrackedWrites = 0;
+static uint32_t trackedMainCrc;
+static uint32_t trackedSecondCrc;
+static uint32_t trackedLuaCrc;
+
+static uint32_t extraPageCrc(StorageItemId id) {
+	const auto size = getExtraPageSize(id);
+	return size ? crc32(getExtraPageAddr(id), size) : 0;
+}
 
 static uint32_t getTuneWriteMask(StorageItemId id) {
 #if EFI_STORAGE_INT_FLASH == TRUE
@@ -132,11 +177,9 @@ static bool storageWriteID(uint32_t id) {
 		return engine->module<LongTermFuelTrim>()->store();
 #endif
 	} else if (id == EFI_SECOND_TABLES_RECORD_ID) {
-		burnExtraFlashPage(EFI_SECOND_TABLES_RECORD_ID);
-		return true;
+		return burnExtraFlashPage(EFI_SECOND_TABLES_RECORD_ID);
 	} else if (id == EFI_LUA_PAGE_RECORD_ID) {
-		burnExtraFlashPage(EFI_LUA_PAGE_RECORD_ID);
-		return true;
+		return burnExtraFlashPage(EFI_LUA_PAGE_RECORD_ID);
 	} else if (id == EFI_TOOTH_PROFILE_RECORD_ID) {
 		return get_board_override_result(custom_board_toothProfileStorageWrite, true);
 	} else if (id == EFI_VR_MODEL_RECORD_ID) {
@@ -199,9 +242,13 @@ static const char *storageTypeToName(StorageType type) {
 	for (size_t i = 0; i < storagesCount; i++) \
 		if ((storage = storages[i]) != nullptr)
 
-bool storageIsIdAvailableForId(StorageItemId id) {
+// Set before the manager starts. A later asynchronous mount doesn't guarantee
+// that loadExtraPages() will see MFS on the next boot.
+static bool earlyMfs;
+
+bool storageIsIdAvailableForId(StorageItemId id, StorageAccess access) {
 	for_all_storages {
-		if ((storage->isReady()) && (storage->isIdSupported(id))) {
+		if (storageSupportsAccess(i, id, access, earlyMfs) && storage->isReady() && storage->isIdSupported(id)) {
 			return true;
 		}
 	}
@@ -209,12 +256,12 @@ bool storageIsIdAvailableForId(StorageItemId id) {
 	return false;
 }
 
-StorageStatus storageWrite(StorageItemId id, const uint8_t *ptr, size_t size) {
+StorageStatus storageWrite(StorageItemId id, const uint8_t *ptr, size_t size, StorageAccess access) {
 	bool success = false;
 	StorageStatus status = StorageStatus::NotSupported;
 
 	for_all_storages {
-		if ((!storage->isReady()) || (!storage->isIdSupported(id))) {
+		if (!storageSupportsAccess(i, id, access, earlyMfs) || !storage->isReady() || !storage->isIdSupported(id)) {
 			continue;
 		}
 
@@ -263,6 +310,15 @@ bool storageRequestValidatedTuneWrite(StorageItemId id) {
 	}
 	validatedTuneWrites |= getTuneWriteMask(id);
 	return true;
+}
+
+// Caller holds tuneSaveMutex. Capture all pages: an internal-flash save can
+// persist extra pages as part of the same sector erase, regardless of page ID.
+bool storageRequestTrackedTuneWrite(StorageItemId id) {
+	trackedMainCrc = crc32(engineConfiguration, sizeof(persistent_config_s));
+	trackedSecondCrc = extraPageCrc(EFI_SECOND_TABLES_RECORD_ID);
+	trackedLuaCrc = extraPageCrc(EFI_LUA_PAGE_RECORD_ID);
+	return storageManagerSendCmd(MSG_CMD_WRITE_TRACKED_TUNE, (uint32_t)id);
 }
 
 void storageInvalidateValidatedTuneWrite(StorageItemId id) {
@@ -374,6 +430,7 @@ static bool storageWriteBackoffActive(StorageItemId id) {
 
 static bool tryWriteValidatedTune(StorageItemId id) {
 	chibios_rt::MutexLocker lock(tuneSaveMutex);
+	if (storageTuneSaveBusy()) return false;
 	const auto mask = getTuneWriteMask(id);
 	if ((validatedTuneWrites & mask) != mask) {
 		efiPrintf("Tune edited after Burn; not saved. Burn again to save the new tune.");
@@ -385,6 +442,32 @@ static bool tryWriteValidatedTune(StorageItemId id) {
 	}
 	// Recheck after waiting for the mutex: the engine could have started.
 	return storageAllowWriteID(id) && storageTryWriteID(id);
+}
+
+static bool tryWriteLegacy(StorageItemId id) {
+	if (id == EFI_SETTINGS_RECORD_ID || id == EFI_SETTINGS_BACKUP_RECORD_ID ||
+		id == EFI_SECOND_TABLES_RECORD_ID || id == EFI_LUA_PAGE_RECORD_ID) {
+		chibios_rt::MutexLocker lock(tuneSaveMutex);
+		if (storageTuneSaveBusy()) return false;
+		return storageTryWriteID(id);
+	}
+	return storageTryWriteID(id);
+}
+
+static bool tryWriteTrackedTune(StorageItemId id) {
+	chibios_rt::MutexLocker lock(tuneSaveMutex);
+	const auto record = storageTuneSaveStatus(0, 0).record;
+	const bool unchanged = trackedMainCrc == crc32(engineConfiguration, sizeof(persistent_config_s)) &&
+		trackedSecondCrc == extraPageCrc(EFI_SECOND_TABLES_RECORD_ID) &&
+		trackedLuaCrc == extraPageCrc(EFI_LUA_PAGE_RECORD_ID);
+	return runTrackedTuneSave(record, unchanged, storageAllowWriteID(id), [&]() {
+		// A tracked request has one physical attempt, unlike legacy retrying writes.
+		const bool success = storageWriteID(id);
+		if (!success && id == EFI_SETTINGS_RECORD_ID) resetSettingsWriteFailure();
+		return success;
+	}, [&](TuneSaveState state, TuneSaveResult result, bool refresh) {
+		storageUpdateTuneSave(record.generation, state, result, record.savedCrc, refresh);
+	});
 }
 
 /* in case of MFS or SD card we need more stack */
@@ -417,11 +500,15 @@ static void storageManagerThread(void*) {
 				pendingTuneValidation |= BIT(id);
 				pendingWrites |= BIT(id);
 				break;
+			case MSG_CMD_WRITE_TRACKED_TUNE:
+				pendingTrackedWrites |= BIT(id);
+				pendingWrites |= BIT(id);
+				break;
 			case MSG_CMD_WRITE_NOW:
 				pendingWrites |= BIT(id);
 				pendingTuneValidation &= ~BIT(id);
 				// skip storageAllowWriteID() check
-				if (storageTryWriteID((StorageItemId)id)) {
+				if (tryWriteLegacy((StorageItemId)id)) {
 					pendingWrites &= ~BIT(id);
 				}
 				break;
@@ -461,6 +548,7 @@ static void storageManagerThread(void*) {
 			}
 
 			StorageItemId id = (StorageItemId)i;
+
 			if (!storageIsIdAvailableForId(id)) {
 				continue;
 			}
@@ -478,7 +566,20 @@ static void storageManagerThread(void*) {
 			}
 
 			StorageItemId id = (StorageItemId)i;
-			if (!storageIsIdAvailableForId(id)) {
+			if (pendingTrackedWrites & BIT(id)) {
+				if (!storageIsIdAvailableForId(id, StorageAccess::StandaloneWrite)) {
+					const auto record = storageTuneSaveStatus(0, 0).record;
+					storageUpdateTuneSave(record.generation, TuneSaveState::Failed, TuneSaveResult::NoStorage,
+						record.savedCrc, record.refreshRequired);
+				} else if (!tryWriteTrackedTune(id)) {
+					continue;
+				}
+				pendingTrackedWrites &= ~BIT(id);
+				pendingWrites &= ~BIT(id);
+				pendingTuneValidation &= ~BIT(id);
+				continue;
+			}
+			if (!storageIsIdAvailableForId(id, StorageAccess::StandaloneWrite)) {
 				continue;
 			}
 
@@ -491,7 +592,7 @@ static void storageManagerThread(void*) {
 				continue;
 			}
 
-			const bool finished = (pendingTuneValidation & BIT(id)) ? tryWriteValidatedTune(id) : storageTryWriteID(id);
+			const bool finished = (pendingTuneValidation & BIT(id)) ? tryWriteValidatedTune(id) : tryWriteLegacy(id);
 			if (finished) {
 				pendingWrites &= ~BIT(id);
 				pendingTuneValidation &= ~BIT(id);
@@ -543,9 +644,13 @@ void initStorage() {
 
 #if EFI_STORAGE_MFS == TRUE
 	if (settingsStorageReady) {
-		// Skip MFS if internal storage is used for persistentState
-		// Init of MFS may take significant time, lets postpone it until storage manager thread
-		storagRequestRegisterStorage(STORAGE_MFS_EXT_FLASH);
+#if EFI_STORAGE_INT_FLASH && !EFI_SIMULATOR
+		earlyMfs = storageIsStorageRegistered(STORAGE_MFS_EXT_FLASH);
+#endif
+		if (!earlyMfs) {
+			// Defer slow mounts unless the board already mounted MFS synchronously.
+			storagRequestRegisterStorage(STORAGE_MFS_EXT_FLASH);
+		}
 	} else {
 		// Set long timeout to watchdog as this code is called before any thread is started
 		// and no one is feeding watchdog

@@ -1,4 +1,5 @@
 #include "pch.h"
+#include <initializer_list>
 #include "tunerstudio.h"
 #include "tunerstudio_io.h"
 #include "tunerstudio_impl.h"
@@ -8,6 +9,122 @@
 #include "board_overrides.h"
 #include "flash_main.h"
 #include "second_tables.h"
+#include "tracked_save.h"
+
+TEST(TrackedTuneSave, RequiresDiscoveryAndChecksBootSession) {
+	TrackedTuneSave save;
+	EXPECT_EQ(TuneSaveResult::SessionChanged, save.begin(10, 1, 0, 0, 123).record.result);
+	EXPECT_EQ(10u, save.status(10, 0).bootId);
+	EXPECT_EQ(10u, save.status(20, 0).bootId);
+	EXPECT_EQ(TuneSaveResult::SessionChanged, save.begin(20, 1, 0, 0, 123).record.result);
+}
+
+TEST(TrackedTuneSave, AckOnlyQueuesAndDuplicateDoesNotStartAnotherSave) {
+	TrackedTuneSave save;
+	save.status(10, 0);
+	auto accepted = save.begin(10, 1, 0, 0, 123).record;
+	EXPECT_TRUE(accepted.created);
+	EXPECT_EQ(TuneSaveState::Queued, accepted.state);
+	EXPECT_TRUE(save.busy());
+	auto duplicate = save.begin(10, 1, 0, 0, 123).record;
+	EXPECT_FALSE(duplicate.created);
+	EXPECT_EQ(accepted.generation, duplicate.generation);
+	EXPECT_EQ(TuneSaveResult::RequestConflict, save.begin(10, 1, 0, 1, 123).record.result);
+	EXPECT_EQ(TuneSaveResult::RequestConflict, save.begin(10, 1, 0, 0, 124).record.result);
+	EXPECT_EQ(TuneSaveResult::Busy, save.begin(10, 2, 1, 0, 123).record.result);
+}
+
+TEST(TrackedTuneSave, CompletionComesFromWorkerAndResultsAreRetained) {
+	TrackedTuneSave save;
+	save.status(10, 0);
+	const auto generation = save.begin(10, 1, 0, 0, 123).record.generation;
+	save.update(generation, TuneSaveState::Queued, TuneSaveResult::Deferred, 124, true);
+	EXPECT_TRUE(save.busy());
+	save.update(generation, TuneSaveState::Writing, TuneSaveResult::None, 124, true);
+	EXPECT_EQ(TuneSaveState::Writing, save.status(10, 1).record.state);
+	save.update(generation, TuneSaveState::Saved, TuneSaveResult::None, 124, true);
+	EXPECT_FALSE(save.busy());
+	EXPECT_EQ(TuneSaveState::Saved, save.status(10, 1).record.state);
+	EXPECT_EQ(124u, save.status(10, 1).record.savedCrc);
+	EXPECT_TRUE(save.status(10, 1).record.refreshRequired);
+	save.update(generation, TuneSaveState::Failed, TuneSaveResult::WriteFailed, 124);
+	EXPECT_EQ(TuneSaveState::Saved, save.status(10, 1).record.state);
+	EXPECT_FALSE(save.begin(10, 1, 0, 0, 123).record.created);
+}
+
+TEST(TrackedTuneSave, FailedAndCancelledSavesAreTerminal) {
+	for (auto result : {TuneSaveResult::WriteFailed, TuneSaveResult::QueueFull,
+		TuneSaveResult::ValidationRejected, TuneSaveResult::NoStorage, TuneSaveResult::TuneChanged}) {
+		TrackedTuneSave save;
+		save.status(10, 0);
+		save.begin(10, 1, 0, 0, 123);
+		const auto state = result == TuneSaveResult::TuneChanged ? TuneSaveState::Cancelled : TuneSaveState::Failed;
+		save.update(1, state, result, 123);
+		EXPECT_FALSE(save.busy());
+		EXPECT_EQ(state, save.begin(10, 1, 0, 0, 123).record.state);
+		EXPECT_EQ(result, save.status(10, 1).record.result);
+	}
+}
+
+TEST(TrackedTuneSave, EvictedRequestCannotBeReplayed) {
+	TrackedTuneSave save;
+	save.status(10, 0);
+	for (uint32_t i = 1; i <= 10; i++) {
+		ASSERT_TRUE(save.begin(10, i, i - 1, 0, 123).record.created);
+		save.update(i, TuneSaveState::Saved, TuneSaveResult::None, 123);
+	}
+	EXPECT_EQ(TuneSaveResult::UnknownRequest, save.status(10, 1).record.result);
+	EXPECT_EQ(TuneSaveResult::StaleGeneration, save.begin(10, 1, 0, 0, 123).record.result);
+	EXPECT_EQ(TuneSaveState::Saved, save.status(10, 10).record.state);
+}
+
+TEST(TrackedTuneSave, RebootDoesNotRecreateAnOldSessionFromAStatusQuery) {
+	TrackedTuneSave rebooted;
+	EXPECT_EQ(0u, rebooted.status(10, 1).bootId);
+	EXPECT_EQ(20u, rebooted.status(20, 0).bootId);
+	EXPECT_EQ(TuneSaveResult::SessionChanged, rebooted.status(10, 1).record.result);
+}
+
+TEST(TrackedTuneSave, WorkerDoesNotPublishSavedUntilBackendReturnsAndFailureIsNotRetried) {
+	for (const bool succeeds : {false, true}) {
+		TrackedTuneSave save;
+		save.status(10, 0);
+		save.begin(10, 1, 0, 0, 123);
+		int writes = 0;
+		auto write = [&]() {
+			writes++;
+			EXPECT_EQ(TuneSaveState::Writing, save.status(10, 1).record.state);
+			EXPECT_TRUE(save.busy());
+			return succeeds;
+		};
+		auto publish = [&](TuneSaveState state, TuneSaveResult result, bool refresh) {
+			save.update(1, state, result, 123, refresh);
+		};
+		EXPECT_TRUE(runTrackedTuneSave(save.latest(), true, true, write, publish));
+		EXPECT_EQ(succeeds ? TuneSaveState::Saved : TuneSaveState::Failed, save.latest().state);
+		EXPECT_EQ(succeeds ? TuneSaveResult::None : TuneSaveResult::WriteFailed, save.latest().result);
+		EXPECT_TRUE(runTrackedTuneSave(save.latest(), true, true, write, publish));
+		EXPECT_EQ(1, writes);
+	}
+}
+
+TEST(TrackedTuneSave, WorkerDefersWithoutWritingAndCancelsChangedTunes) {
+	TrackedTuneSave save;
+	save.status(10, 0);
+	save.begin(10, 1, 0, 0, 123);
+	int writes = 0;
+	auto write = [&]() { writes++; return true; };
+	auto publish = [&](TuneSaveState state, TuneSaveResult result, bool refresh) {
+		save.update(1, state, result, 123, refresh);
+	};
+	EXPECT_FALSE(runTrackedTuneSave(save.latest(), true, false, write, publish));
+	EXPECT_EQ(TuneSaveState::Queued, save.latest().state);
+	EXPECT_EQ(TuneSaveResult::Deferred, save.latest().result);
+	EXPECT_TRUE(runTrackedTuneSave(save.latest(), false, true, write, publish));
+	EXPECT_EQ(TuneSaveState::Cancelled, save.latest().state);
+	EXPECT_EQ(TuneSaveResult::TuneChanged, save.latest().result);
+	EXPECT_EQ(0, writes);
+}
 
 TEST(TunerStudioState, EngineStateLogField) {
 	EngineTestHelper eth(engine_type_e::TEST_ENGINE);
@@ -166,6 +283,240 @@ public:
 
 	size_t writeIdx = 0;
 };
+
+class SettingsFlashCommandTest : public ::testing::Test {
+protected:
+	EngineTestHelper eth{engine_type_e::TEST_ENGINE};
+	BufferTsChannel channel;
+	TunerStudio ts;
+
+	void SetUp() override { setSettingsFlashBusyForUnitTest(true); }
+	void TearDown() override { setSettingsFlashBusyForUnitTest(false); }
+
+	void readPage(char command, uint32_t page, int packetSize = -1) {
+		char packet[13]{};
+		packet[0] = command;
+		if (command == TS_READ_COMMAND) {
+			uint16_t args[] = {static_cast<uint16_t>(page), 0, 1};
+			memcpy(packet + 1, args, sizeof(args));
+			ts.handleCrcCommand(&channel, packet, packetSize < 0 ? 7 : packetSize);
+		} else {
+			uint32_t args[] = {page, 0, 1};
+			for (unsigned i = 0; i < 3; i++) {
+				for (unsigned byte = 0; byte < 4; byte++) {
+					packet[1 + i * 4 + byte] = args[i] >> (8 * byte);
+				}
+			}
+			ts.handleCrcCommand(&channel, packet, packetSize < 0 ? 13 : packetSize);
+		}
+	}
+};
+
+class TrackedSaveCommandTest : public ::testing::Test {
+protected:
+	EngineTestHelper eth{engine_type_e::TEST_ENGINE};
+	BufferTsChannel channel;
+	TunerStudio ts;
+	static constexpr uint64_t boot = 0x0102030405060708ULL;
+	static constexpr uint64_t request = 0x1112131415161718ULL;
+	void SetUp() override {
+		resetTrackedTuneSaveForUnitTest();
+		resetConfigurationWriteRequestCountForUnitTest();
+		storageTuneSaveStatus(boot, 0);
+	}
+	void TearDown() override {
+		resetTrackedTuneSaveForUnitTest();
+		setSettingsFlashBusyForUnitTest(false);
+	}
+	static void put(uint8_t* bytes, uint64_t value, size_t size) {
+		for (size_t i = size; i; i--, value >>= 8) bytes[i - 1] = value;
+	}
+	void begin(uint32_t crc, int size = 29) {
+		uint8_t packet[29]{};
+		packet[0] = TS_SAVE_BEGIN_V1;
+		put(packet + 1, boot, 8);
+		put(packet + 9, request, 8);
+		put(packet + 21, TS_PAGE_SETTINGS, 4);
+		put(packet + 25, crc, 4);
+		channel.reset();
+		ts.handleCrcCommand(&channel, reinterpret_cast<char*>(packet), size);
+	}
+	uint32_t crc() { return crc32(engineConfiguration, sizeof(persistent_config_s)); }
+};
+
+TEST_F(TrackedSaveCommandTest, WireIsExplicitBigEndianAndAckDoesNotMeanSaved) {
+	const auto expected = crc();
+	begin(expected);
+	ASSERT_EQ(39u, channel.writeIdx);
+	EXPECT_EQ(TS_RESPONSE_OK, st5TestBuffer[2]);
+	EXPECT_EQ(1, st5TestBuffer[3]);
+	EXPECT_EQ(static_cast<uint8_t>(TuneSaveState::Queued), st5TestBuffer[4]);
+	for (unsigned i = 0; i < 8; i++) {
+		EXPECT_EQ(i + 1, st5TestBuffer[7 + i]);
+		EXPECT_EQ(0x11 + i, st5TestBuffer[15 + i]);
+	}
+	EXPECT_EQ(1, st5TestBuffer[26]); // generation 1, big endian
+	EXPECT_EQ(1, getConfigurationWriteRequestCountForUnitTest());
+	EXPECT_TRUE(storageTuneSaveBusy());
+	begin(expected); // The retry cannot enqueue or validate a second time.
+	EXPECT_EQ(1, getConfigurationWriteRequestCountForUnitTest());
+	EXPECT_EQ(TuneSaveState::Queued, storageTuneSaveStatus(boot, request).record.state);
+}
+
+TEST_F(TrackedSaveCommandTest, RejectsCrcMismatchAndTruncatedRequests) {
+	begin(crc(), 28);
+	EXPECT_EQ(TS_RESPONSE_UNDERRUN, st5TestBuffer[2]);
+	EXPECT_FALSE(storageTuneSaveBusy());
+	begin(crc() ^ 1);
+	EXPECT_EQ(TuneSaveResult::CrcMismatch, storageTuneSaveStatus(boot, request).record.result);
+	EXPECT_EQ(0, getConfigurationWriteRequestCountForUnitTest());
+	EXPECT_FALSE(storageTuneSaveBusy());
+}
+
+TEST_F(TrackedSaveCommandTest, StatusWorksWhileFlashBusyAndMutationsAreRejected) {
+	begin(crc());
+	storageUpdateTuneSave(1, TuneSaveState::Writing, TuneSaveResult::None, crc());
+	setSettingsFlashBusyForUnitTest(true);
+	uint8_t packet[17]{};
+	packet[0] = TS_SAVE_STATUS_V1;
+	put(packet + 1, boot, 8);
+	put(packet + 9, request, 8);
+	channel.reset();
+	ts.handleCrcCommand(&channel, reinterpret_cast<char*>(packet), sizeof(packet));
+	EXPECT_EQ(static_cast<uint8_t>(TuneSaveState::Writing), st5TestBuffer[4]);
+	EXPECT_FALSE(shouldRejectTsCommandDuringSettingsFlash(TS_SAVE_STATUS_V1, UINT32_MAX));
+	channel.reset();
+	ts.handleBurnCommand(&channel, TS_PAGE_SETTINGS);
+	EXPECT_EQ(TS_RESPONSE_OVERRUN, st5TestBuffer[2]);
+	uint8_t byte = 0;
+	channel.reset();
+	ts.handleWriteChunkCommand(&channel, TS_PAGE_SETTINGS, 0, 1, &byte);
+	EXPECT_EQ(TS_RESPONSE_OVERRUN, st5TestBuffer[2]);
+	storageUpdateTuneSave(1, TuneSaveState::Saved, TuneSaveResult::None, crc());
+	channel.reset();
+	ts.handleCrcCommand(&channel, reinterpret_cast<char*>(packet), sizeof(packet));
+	EXPECT_EQ(static_cast<uint8_t>(TuneSaveState::Saved), st5TestBuffer[4]);
+}
+
+TEST_F(TrackedSaveCommandTest, ValidationRepairIsReportedInTheSavedCrc) {
+	engineConfiguration->mapExpAverageAlpha = 0;
+	const auto before = crc();
+	begin(before);
+	const auto record = storageTuneSaveStatus(boot, request).record;
+	EXPECT_EQ(TuneSaveState::Queued, record.state);
+	EXPECT_TRUE(record.refreshRequired);
+	EXPECT_NE(before, record.savedCrc);
+	EXPECT_EQ(crc(), record.savedCrc);
+}
+
+TEST_F(TrackedSaveCommandTest, LegacyBurnOnAnotherChannelWaitsForTheTrackedSave) {
+	BufferTsChannel legacy;
+	ts.handleBurnCommand(&legacy, TS_PAGE_SETTINGS);
+	ASSERT_TRUE(legacy.settingsBurnPending);
+	begin(crc());
+	advanceTimeUs(2100000);
+	ts.handlePendingBurnTimeout(&legacy);
+	EXPECT_TRUE(legacy.settingsBurnPending);
+	EXPECT_EQ(1, getConfigurationWriteRequestCountForUnitTest());
+	storageUpdateTuneSave(1, TuneSaveState::Saved, TuneSaveResult::None, crc());
+	ts.handlePendingBurnTimeout(&legacy);
+	EXPECT_FALSE(legacy.settingsBurnPending);
+	EXPECT_EQ(2, getConfigurationWriteRequestCountForUnitTest());
+}
+
+TEST_F(SettingsFlashCommandTest, writeWhileBusy) {
+	auto* target = reinterpret_cast<uint8_t*>(&engineConfiguration->cranking.rpm);
+	const auto before = *target;
+	const auto offset = static_cast<uint16_t>(target - reinterpret_cast<uint8_t*>(config));
+	char packet[8]{};
+	packet[0] = TS_CHUNK_WRITE_COMMAND;
+	uint16_t args[] = {TS_PAGE_SETTINGS, offset, 1};
+	memcpy(packet + 1, args, sizeof(args));
+	packet[7] = before ^ 1;
+	ts.handleCrcCommand(&channel, packet, sizeof(packet));
+	ASSERT_GE(channel.writeIdx, 7u);
+	EXPECT_EQ(TS_RESPONSE_OVERRUN, st5TestBuffer[2]);
+	EXPECT_EQ(before, *target);
+
+	setSettingsFlashBusyForUnitTest(false);
+	channel.reset();
+	ts.handleCrcCommand(&channel, packet, sizeof(packet));
+	ASSERT_GE(channel.writeIdx, 7u);
+	EXPECT_EQ(TS_RESPONSE_OK, st5TestBuffer[2]);
+	EXPECT_EQ(before ^ 1, *target);
+}
+
+TEST(TunerstudioCommands, settingsFlashBusyReadPolicy) {
+	for (const uint32_t page : {TS_PAGE_SETTINGS, TS_PAGE_SCATTER_OFFSETS, TS_PAGE_LTFT_TRIMS,
+		TS_PAGE_SECOND_TABLES, TS_PAGE_LUA}) {
+		EXPECT_FALSE(shouldRejectTsCommandDuringSettingsFlash(TS_READ_COMMAND, page));
+		EXPECT_FALSE(shouldRejectTsCommandDuringSettingsFlash(TS_READ32_COMMAND, page));
+	}
+	for (char command : {TS_OUTPUT_COMMAND, TS_OUTPUT_ALL_COMMAND, TS_GET_SCATTERED_GET_COMMAND,
+		TS_HELLO_COMMAND, TS_GET_CONFIG_ERROR, TS_GET_TEXT}) {
+		EXPECT_FALSE(shouldRejectTsCommandDuringSettingsFlash(command, UINT32_MAX));
+	}
+}
+
+TEST(TunerstudioCommands, settingsFlashBusyRejectsStorageAndMutations) {
+	for (char command : {TS_CHUNK_WRITE_COMMAND, TS_BURN_COMMAND, TS_EXECUTE,
+		TS_CRC_CHECK_COMMAND, TS_CRC32_CHECK_COMMAND, TS_BOARD_COMMAND, TS_TEST_COMMAND, TS_IO_TEST_COMMAND}) {
+		EXPECT_TRUE(shouldRejectTsCommandDuringSettingsFlash(command, TS_PAGE_SETTINGS));
+	}
+	for (const uint32_t page : std::initializer_list<uint32_t>{TS_PAGE_FS_IMAGE_SIZE, TS_PAGE_FS_IMAGE_DATA, UINT32_MAX, 0x0500}) {
+		EXPECT_TRUE(shouldRejectTsCommandDuringSettingsFlash(TS_READ_COMMAND, page));
+		EXPECT_TRUE(shouldRejectTsCommandDuringSettingsFlash(TS_READ32_COMMAND, page));
+	}
+	EXPECT_TRUE(shouldRejectTsCommandDuringSettingsFlash('?', TS_PAGE_SETTINGS));
+}
+
+TEST_F(SettingsFlashCommandTest, readsSettingsFromRamWhileBusy) {
+	for (char command : {TS_READ_COMMAND, TS_READ32_COMMAND}) {
+		channel.reset();
+		readPage(command, TS_PAGE_SETTINGS);
+		ASSERT_EQ(8u, channel.writeIdx);
+		EXPECT_EQ(TS_RESPONSE_OK, st5TestBuffer[2]);
+		EXPECT_EQ(*reinterpret_cast<uint8_t*>(config), st5TestBuffer[3]);
+	}
+}
+
+TEST_F(SettingsFlashCommandTest, telemetryRemainsAvailableWhileBusy) {
+	char packet[5]{};
+	packet[0] = TS_OUTPUT_COMMAND;
+	uint16_t args[] = {0, 2};
+	memcpy(packet + 1, args, sizeof(args));
+	ts.handleCrcCommand(&channel, packet, sizeof(packet));
+	ASSERT_EQ(9u, channel.writeIdx);
+	EXPECT_EQ(TS_RESPONSE_OK, st5TestBuffer[2]);
+}
+
+TEST_F(SettingsFlashCommandTest, protectsCommandsAtDispatchWhileBusy) {
+	for (char command : {TS_CHUNK_WRITE_COMMAND, TS_BURN_COMMAND, TS_EXECUTE,
+		TS_CRC_CHECK_COMMAND, TS_CRC32_CHECK_COMMAND, TS_BOARD_COMMAND, TS_TEST_COMMAND, TS_IO_TEST_COMMAND}) {
+		channel.reset();
+		char packet[16]{};
+		packet[0] = command;
+		ts.handleCrcCommand(&channel, packet, sizeof(packet));
+		ASSERT_EQ(7u, channel.writeIdx);
+		EXPECT_EQ(TS_RESPONSE_OVERRUN, st5TestBuffer[2]);
+		EXPECT_FALSE(channel.settingsBurnPending);
+	}
+}
+
+TEST_F(SettingsFlashCommandTest, rejectsStorageUnknownAndTruncatedReadsWhileBusy) {
+	for (uint32_t page : std::initializer_list<uint32_t>{TS_PAGE_FS_IMAGE_SIZE, TS_PAGE_FS_IMAGE_DATA, UINT32_MAX}) {
+		channel.reset();
+		readPage(TS_READ32_COMMAND, page);
+		ASSERT_EQ(7u, channel.writeIdx);
+		EXPECT_EQ(TS_RESPONSE_OVERRUN, st5TestBuffer[2]);
+	}
+	for (char command : {TS_READ_COMMAND, TS_READ32_COMMAND}) {
+		channel.reset();
+		readPage(command, TS_PAGE_SETTINGS, 1);
+		ASSERT_EQ(7u, channel.writeIdx);
+		EXPECT_EQ(TS_RESPONSE_OVERRUN, st5TestBuffer[2]);
+	}
+}
 
 #define CODE 2
 #define PAYLOAD "123"

@@ -33,6 +33,7 @@ import java.awt.*;
 import java.awt.event.ActionEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * open question how much of text editor we want
@@ -42,6 +43,7 @@ import java.awt.event.KeyEvent;
 public class LuaTextEditor {
     /** Share of the ECU's script space from which the size turns amber. */
     static final double NEAR_LIMIT = 0.9;
+    static final String WAITING_FOR_CONTENT = "Reading the Lua script from the ECU…";
     private final JPanel area = new JPanel(new BorderLayout());
     private final RSyntaxTextArea textArea = new RSyntaxTextArea();
     private final JLabel sizeLabel = new JLabel();
@@ -49,6 +51,10 @@ public class LuaTextEditor {
     private final UIContext context;
     private final DefaultCompletionProvider completionProvider = new DefaultCompletionProvider();
     private String cleanText = "";
+    private final JLabel waitingLabel = new JLabel(WAITING_FOR_CONTENT);
+    private boolean waitingForContent;
+    private Color editableBackground;
+    private final AtomicLong textRevision = new AtomicLong();
 
     public LuaTextEditor(UIContext context) {
         this.context = context;
@@ -69,16 +75,19 @@ public class LuaTextEditor {
         pDoc.addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
+                textRevision.incrementAndGet();
                 updateSize();
             }
 
             @Override
             public void removeUpdate(DocumentEvent e) {
+                textRevision.incrementAndGet();
                 updateSize();
             }
 
             @Override
             public void changedUpdate(DocumentEvent e) {
+                textRevision.incrementAndGet();
                 updateSize();
             }
         });
@@ -107,6 +116,12 @@ public class LuaTextEditor {
         gutter.setLineNumberColor(muted());
         gutter.setBorderColor(separator());
         area.add(textAreaScroll, BorderLayout.CENTER);
+
+        // shown only while the first script read from the ECU is pending
+        waitingLabel.setOpaque(true);
+        waitingLabel.setBorder(BorderFactory.createEmptyBorder(6, 12, 6, 12));
+        waitingLabel.setVisible(false);
+        area.add(waitingLabel, BorderLayout.NORTH);
 
         // status bar: caret position and script size, muted like the console's other status text
         JPanel bottomArea = new JPanel(new BorderLayout()) {
@@ -203,10 +218,15 @@ public class LuaTextEditor {
         Document document = textArea.getDocument();
         document.addUndoableEditListener(e -> undoManager.addEdit(e.getEdit()));
 
+        // These bindings work from anywhere in the window, so they must respect the read-only lock
+        // (setWaitingForContent): undoing the last ECU load there would make the next script look edited.
         // Map undo action
         ShortcutsHelper.installKeyAction(undoKeyStroke, "undoKeyStroke", textArea, new AbstractAction() {
             @Override
             public void actionPerformed(ActionEvent e) {
+                if (!textArea.isEditable()) {
+                    return;
+                }
                 try {
                     undoManager.undo();
                 } catch (CannotUndoException cue) {
@@ -218,6 +238,9 @@ public class LuaTextEditor {
         ShortcutsHelper.installKeyAction(redoKeyStroke, "redoKeyStroke", textArea, new AbstractAction() {
             @Override
             public void actionPerformed(ActionEvent e) {
+                if (!textArea.isEditable()) {
+                    return;
+                }
                 try {
                     undoManager.redo();
                 } catch (CannotRedoException cre) {
@@ -241,9 +264,48 @@ public class LuaTextEditor {
         textArea.setText(text);
     }
 
-    /** Accept ECU text only if it still matches the previous read or acknowledged write. */
-    void setTextIfUnmodified(String text) {
-        if (!cleanText.equals(textArea.getText())) {
+    /**
+     * While the first script read from the ECU is pending the editor is read-only, tinted and says so:
+     * text typed now would be mistaken for an edit of a script that has not arrived yet.
+     */
+    void setWaitingForContent(boolean waiting) {
+        if (waitingForContent == waiting) {
+            return;
+        }
+        waitingForContent = waiting;
+        textArea.setEditable(!waiting);
+        textArea.setHighlightCurrentLine(!waiting);
+        if (waiting) {
+            editableBackground = textArea.getBackground();
+            Color background = themed("Console.Lua.loadingBackground", new Color(0xEEF0F3));
+            textArea.setBackground(background);
+            waitingLabel.setBackground(background);
+            // the muted label colour is too faint on this tint in the light theme
+            waitingLabel.setForeground(themed("Label.foreground", Color.DARK_GRAY));
+        } else {
+            textArea.setBackground(editableBackground);
+        }
+        waitingLabel.setVisible(waiting);
+        area.revalidate();
+        area.repaint();
+    }
+
+    boolean isWaitingForContent() {
+        return waitingForContent;
+    }
+
+    /** True when the text differs from the last accepted ECU read or acknowledged write. */
+    boolean isModified() {
+        return !cleanText.equals(textArea.getText());
+    }
+
+    long getTextRevision() {
+        return textRevision.get();
+    }
+
+    /** Accept ECU text only if the document has not changed since the read began. */
+    void setTextIfUnmodified(String text, long expectedRevision) {
+        if (textRevision.get() != expectedRevision || !cleanText.equals(textArea.getText())) {
             return;
         }
         textArea.setText(text);
@@ -252,6 +314,7 @@ public class LuaTextEditor {
 
     /** The ECU now has this acknowledged write; a later refresh must compare against it. */
     void markWrittenTextClean(String text) {
+        textRevision.incrementAndGet();
         cleanText = text;
     }
 

@@ -13,9 +13,11 @@ import com.opensr5.ini.ReadoutModel;
 import com.opensr5.ini.TableModel;
 import com.opensr5.ini.field.ArrayIniField;
 import com.opensr5.ini.field.EnumIniField;
+import com.rusefi.binaryprotocol.BinaryProtocol;
 import com.rusefi.config.FieldType;
 import com.rusefi.ini.reader.IniFileReaderUtil;
 import com.rusefi.core.SensorCentral;
+import com.rusefi.io.LinkManager;
 import com.rusefi.ui.UIContext;
 import com.rusefi.ui.laf.GradientTitleBorder;
 import com.rusefi.ui.util.UiUtils;
@@ -284,6 +286,50 @@ public class CalibrationDialogWidgetTest {
                 assertEquals(500, image.getByteBuffer(4, 2).getShort(), "Original image is unchanged");
             } finally {
                 widget.destroy();
+            }
+        });
+    }
+
+    /**
+     * "EFI Analytics ECU Definition files" 15.6.1.2 defines a dialog field as
+     * <code>field = "Label", constant, { enabledExpression }, { visibleExpression }</code>: the
+     * conditions are positional, and a field whose visible condition is false is "not just
+     * disabled, but no longer visible". The trigger dialog uses <code>1, {condition}</code> so
+     * only one of the cam and crank rows of the same pin is shown, and that one stays editable.
+     */
+    @Test
+    public void onlyOneOfCamAndCrankRowsIsShown() throws Throwable {
+        String text = "[Constants]\npage = 1\n"
+            + "twoStroke = bits, U08, 0, [0:0], \"Four Stroke\", \"Two Stroke\"\n"
+            + "triggerInputPins1 = bits, U08, 1, [0:1], \"NONE\", \"PA1\", \"PA2\", \"PA3\"\n"
+            + "[UserDefined]\ndialog = triggerInputs, \"Trigger Inputs\"\n"
+            + "field = \"Cam Sensor (Primary channel)\", triggerInputPins1, 1, {twoStroke == 1}\n"
+            + "field = \"Crank Sensor (Primary channel)\", triggerInputPins1, 1, { !(twoStroke == 1) }\n";
+        IniFileModel ini = IniFileReaderUtil.readIniFile(IniFileReaderUtil.read(
+            new ByteArrayInputStream(text.getBytes(StandardCharsets.US_ASCII))),
+            "camCrank.ini", mock(IniFileMetaInfo.class));
+        DialogModel dialog = ini.getDialogs().get("triggerInputs");
+        DialogModel.Field camField = dialog.getFields().get(0);
+        assertNull(camField.getEnableExpression());
+        assertEquals("{twoStroke == 1}", camField.getVisibleExpression());
+
+        SwingUtilities.invokeAndWait(() -> {
+            for (int twoStroke = 0; twoStroke <= 1; twoStroke++) {
+                ConfigurationImage image = ConfigurationImageTestHelper.newLittleEndian(new byte[]{(byte) twoStroke, 1});
+                CalibrationDialogWidget widget = new CalibrationDialogWidget(new UIContext());
+                try {
+                    widget.update(dialog, ini, image);
+                    JPanel content = widget.getContentPane();
+                    assertEquals(2, content.getComponentCount());
+                    JPanel camRow = (JPanel) content.getComponent(0);
+                    JPanel crankRow = (JPanel) content.getComponent(1);
+                    assertEquals(twoStroke == 1, camRow.isVisible());
+                    assertEquals(twoStroke == 0, crankRow.isVisible());
+                    assertTrue(getComboBoxFromRow(camRow).isEnabled());
+                    assertTrue(getComboBoxFromRow(crankRow).isEnabled());
+                } finally {
+                    widget.destroy();
+                }
             }
         });
     }
@@ -1255,6 +1301,47 @@ public class CalibrationDialogWidgetTest {
     }
 
     @Test
+    public void boostHelpCardShowsSelectedPressureUnits() throws Throwable {
+        String units = "{bitStringValue(pressureUnitsLabels, useMetricOnInterface)}";
+        String text = "[Constants]\npage = 1\n"
+            + "useMetricOnInterface = bits, U08, 0, [1:1], \"Imperial\", \"Metric\"\n"
+            + "minimumBoostClosedLoopMap = scalar, U16, 2, " + units + ", 1, 0, 0, 650, 0\n"
+            + "[PcVariables]\npressureUnitsLabels = bits, U08, [0:2], \"psi\", \"kPa\"\n"
+            + "[SettingContextHelp]\nminimumBoostClosedLoopMap = \"Minimum MAP before closed loop boost is enabled. "
+            + "Use to prevent misbehavior upon entering boost.\"\n; SettingContextHelpEnd\n"
+            + "[UserDefined]\ndialog = boostPidDialog, \"Boost control PID\"\n"
+            + "field = \"Enable closed loop above\", minimumBoostClosedLoopMap\n";
+        IniFileModel ini = IniFileReaderUtil.readIniFile(IniFileReaderUtil.read(
+            new ByteArrayInputStream(text.getBytes(StandardCharsets.US_ASCII))),
+            "issue10931.ini", mock(IniFileMetaInfo.class));
+        assertBoostHelpUnits(ini, true, "kPa");
+        assertBoostHelpUnits(ini, false, "psi");
+    }
+
+    private static void assertBoostHelpUnits(IniFileModel ini, boolean metric, String expected) throws Exception {
+        ConfigurationImage image = ConfigurationImageTestHelper.newLittleEndian(4);
+        if (metric) {
+            image.getContent()[0] = 1 << 1;
+        }
+
+        SwingUtilities.invokeAndWait(() -> {
+            CalibrationDialogWidget widget = new CalibrationDialogWidget(new UIContext());
+            try {
+                widget.update(ini.getDialogs().get("boostPidDialog"), ini, image);
+                JComponent row = SettingHelpCard.findRow(findComponentByName(widget.getContentPane(), "settingHelpName"));
+                assertNotNull(row);
+                SettingHelpCard.Help help = (SettingHelpCard.Help) row.getClientProperty(SettingHelpCard.KEY);
+                JComponent card = SettingHelpCard.createCard(help, true, () -> { });
+                JLabel label = (JLabel) findComponentByName(card, "settingHelpUnits");
+                assertNotNull(label);
+                assertEquals(expected, label.getText());
+            } finally {
+                widget.destroy();
+            }
+        });
+    }
+
+    @Test
     public void testSettingHelpIsShownBesideField() {
         IniFileModel iniFileModel = mock(IniFileModel.class);
         when(iniFileModel.getCurves()).thenReturn(Collections.emptyMap());
@@ -1551,6 +1638,64 @@ public class CalibrationDialogWidgetTest {
             }
         }
         return null;
+    }
+
+    @Test
+    public void entitlementPcStringHasAnEditorAndApplySendsItsValue() throws Throwable {
+        String text = "[PcVariables]\n"
+            + "entitlementCode = string, ASCII, 40, 40, noMsqSave\n"
+            + "[ControllerCommands]\n"
+            + "cmd_apply_entitlement = \"Eapplyentitlement\\x20\\$entitlementCode\"\n"
+            + "[UserDefined]\n"
+            + "dialog = entitlements, \"Entitlements\"\n"
+            + "field = \"Unlock code\", entitlementCode\n"
+            + "commandButton = \"Apply Code\", cmd_apply_entitlement\n";
+        IniFileModel ini = IniFileReaderUtil.readIniFile(IniFileReaderUtil.read(
+            new ByteArrayInputStream(text.getBytes(StandardCharsets.US_ASCII))),
+            "entitlements.ini", mock(IniFileMetaInfo.class));
+        assertEquals(40, ini.getPcStringVariables().get("entitlementCode"));
+        assertTrue(ini.getPcVariableNames().contains("entitlementCode"));
+        assertTrue(ini.findIniField("entitlementCode").isEmpty());
+        BinaryProtocol protocol = mock(BinaryProtocol.class);
+        LinkManager link = mock(LinkManager.class);
+        doAnswer(call -> {
+            call.getArgument(0, Runnable.class).run();
+            return null;
+        }).when(link).submit(any(Runnable.class));
+
+        SwingUtilities.invokeAndWait(() -> {
+            UIContext context = spy(new UIContext());
+            doReturn(protocol).when(context).getBinaryProtocol();
+            doReturn(link).when(context).getLinkManager();
+            context.iniFileState.setIniFileModelForTest(ini);
+            CalibrationDialogWidget widget = new CalibrationDialogWidget(context);
+            try {
+                ConfigurationImage image = ConfigurationImageTestHelper.newLittleEndian(new byte[]{42});
+                widget.update("entitlements", ini, image);
+                JPanel content = widget.getContentPane();
+                JLabel label = findLabel(content, "Unlock code");
+                assertNotNull(label);
+                assertInstanceOf(JTextField.class, label.getLabelFor());
+                JTextField editor = (JTextField) label.getLabelFor();
+
+                JButton apply = UiUtils.getAllComponents(content).stream()
+                    .filter(JButton.class::isInstance).map(JButton.class::cast)
+                    .filter(button -> "Apply Code".equals(button.getText()))
+                    .findFirst().orElseThrow();
+                apply.doClick();
+                verifyNoInteractions(protocol);
+
+                String code = "bench\\x41";
+                editor.setText(code);
+                apply.doClick();
+                verify(protocol).executeCommand('E',
+                    ("applyentitlement " + code).getBytes(StandardCharsets.US_ASCII),
+                    "cmd_apply_entitlement");
+                assertArrayEquals(image.getContent(), widget.getWorkingImage().getContent());
+            } finally {
+                widget.destroy();
+            }
+        });
     }
 
     @Test

@@ -61,11 +61,11 @@ Which CAN transports are scanned:
 | Transport | Scanned when | Port name in the Device list | Bitrate |
 |---|---|---|---|
 | PCAN | Windows with the PEAK driver installed, or macOS with the PCBUSB library. Each attached USB channel. | `PCAN` for channel 1, otherwise e.g. `PCAN:PCAN_USBBUS2` | 500 kbit/s, fixed |
-| candleLight | Windows x64 with one WinUSB adapter. Supports tuning and the [TunerStudio proxy](#tunerstudio-through-the-can-proxy), not OpenBLT updates. | `candleLight:<device>` | 500 kbit/s, fixed |
+| candleLight | Windows x64 with one WinUSB adapter. Supports tuning, the [TunerStudio proxy](#tunerstudio-through-the-can-proxy) and OpenBLT updates on compatible bundles. | `candleLight:<device>` | 500 kbit/s, fixed |
 | SocketCAN | Linux. All CAN interfaces, or only the one named by `-DCAN_DEVICE_NAME=can1`. | `SocketCAN` for the default or explicitly configured interface, otherwise e.g. `SocketCAN:can1` | Whatever the interface is configured for |
-| SLCAN | Only when the bundle sets `use_canbus_connector=true` in `shared_io.properties`. | `SLCAN:<serial port>` | 500 kbit/s, fixed |
+| SLCAN | CANable2 (`16d0:117e`) automatically, other adapters with `use_canbus_connector=true` in `shared_io.properties`. | `SLCAN:<serial port>` | 500 kbit/s, fixed |
 
-Notes on SLCAN mode: every serial port is probed as an SLCAN adapter *instead of* as a
+With `use_canbus_connector=true`, every serial port is probed as an SLCAN adapter instead of as a
 direct USB ECU, so a tuner in this mode does not discover ECUs plugged in over USB.
 It is meant for bundles whose ECUs are tuned only through a CAN adapter.
 
@@ -106,6 +106,9 @@ depends on how long a complete set of replies takes.
 2. Close other CAN tools and connect the adapter to the ECU's 500 kbit/s CAN bus.
 3. Power the ECU and start the tuner. If prompted, select `candleLight:<device>`
    and click **Connect**.
+4. For bundles with CAN OpenBLT enabled, use **Actions → Compare ECU with Downloaded Firmware…**.
+   When an update is available, choose **Update ECU Firmware**. Leave the same
+   adapter connected through the reboot and calibration restore.
 
 ### Windows with PCAN-USB
 
@@ -146,8 +149,15 @@ without the SLCAN mode above.
 
 ### SLCAN adapter (CANable, WeAct)
 
-Requires a bundle with `use_canbus_connector=true`. Plug in the adapter, power the ECU
-and start the tuner; the port is listed as `SLCAN:COM5` or similar.
+Keep the adapter on its USB serial driver. Close any serial terminal or CAN monitor
+using it. Power the ECU and select the connected port, for example `SLCAN:COM5`.
+CANable2 devices with USB ID `16d0:117e` appear alongside regular USB ECUs. For
+other SLCAN adapters use a bundle with `use_canbus_connector=true`.
+
+With CAN OpenBLT enabled in the bundle, choose **Actions → Compare ECU with
+Downloaded Firmware…** on the live connection and use **Update ECU Firmware**
+when offered. If the ECU already responds in OpenBLT, select its SLCAN port
+and use **Install Firmware**. Keep the same port connected throughout the update.
 
 ## TunerStudio through the CAN proxy
 
@@ -177,7 +187,9 @@ while the ECU is connected through a CAN adapter.
   `shared_io.properties`:
   - `isotp_consecutive_frame_delay_ms` slows tuner-to-ECU frames,
   - `isotp_flow_control_separation_time_ms` and `isotp_flow_control_block_size` slow
-    ECU-to-tuner frames,
+    ECU-to-tuner frames. On Windows candleLight the tuner requests eight frames
+    per block when the bundle specifies zero. An explicit JVM option
+    `-Disotp_flow_control_block_size=0` permits unlimited bursts,
   - `isotp_flow_control_timeout_ms` is how long the tuner waits for the ECU's
     go-ahead on a multi-frame request (default 200 ms).
 - **Check what the tuner opened**: every time a CAN adapter is opened, the tuner log

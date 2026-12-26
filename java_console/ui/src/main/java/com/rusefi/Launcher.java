@@ -6,6 +6,7 @@ import com.rusefi.autoupdate.Autoupdate;
 import com.rusefi.core.rusEFIVersion;
 import com.rusefi.tools.ConsoleTools;
 import com.rusefi.ui.engine.EngineSnifferPanel;
+import com.rusefi.ui.plugins.ConsoleStartupHook;
 import com.rusefi.core.preferences.storage.PersistentConfiguration;
 
 import javax.swing.*;
@@ -49,10 +50,6 @@ public class Launcher implements rusEFIVersion {
         PersistentConfiguration.registerShutdownHook();
         com.rusefi.maintenance.ManualIniFilePicker.register();
 
-        // If this process was launched from rusefi_console_pending.jar, copy it over
-        // rusefi_console.jar now that the previous instance has fully exited.
-        Autoupdate.finalizePendingUpdate();
-
         // Legacy rusefi_updater.exe launchers pass "basic-ui" — that mode is gone, fall through to the full UI.
         String[] effectiveArgs = (args.length > 0 && "basic-ui".equalsIgnoreCase(args[0]))
             ? Arrays.copyOfRange(args, 1, args.length) // we want the rest of the args
@@ -62,7 +59,14 @@ public class Launcher implements rusEFIVersion {
             return;
         }
 
+        // If the user chose "Later", let the staged console open the UI.
+        if (Autoupdate.finalizePendingUpdate(effectiveArgs)) {
+            return;
+        }
+
         ConsoleTools.printTools();
+
+        ConsoleStartupHook.runAll();
 
         CompletableFuture<Autoupdate.UpdateOutcome> updateOutcome = new CompletableFuture<>();
         Thread updateThread = new Thread(() -> updateOutcome.complete(Autoupdate.checkForUpdate()),

@@ -104,8 +104,8 @@ loggers runs, chosen by `engineConfiguration->sdTriggerLog`:
   field; every later call appends one fixed-size data record: 4-byte prefix
   (block type, rolling counter, 16-bit timestamp at 10us) + all field values +
   1-byte additive checksum.
-- The field list is the generated `log_fields_generated.h`; count is reported by
-  `sdinfo` as "SD card fields".
+- The available fields come from `log_fields_generated.h`. The applied profile
+  determines which fields appear in each file (see below).
 - Enum fields in mapped live-data fragments are logged as numeric values using
   their underlying integer width and signedness. The MLG file does not include
   enum value names.
@@ -129,6 +129,61 @@ loggers runs, chosen by `engineConfiguration->sdTriggerLog`:
   file is closed and a new one started.
 - `MLG::resetFileLogging()` must be called per new file so the header is written
   again and the rolling counter restarts.
+
+### Tuner logging profiles and SD fields
+
+[tag:sd_logging_profile] In Tuner's logging profile editor, highlight a profile,
+choose **Apply to SD logging**, then **Burn** in Tuning. Select **Full** and
+**Restore full SD logging** to clear the selection. Each action edits the working
+tune through `UIContext.applyTuneEdit`, including offline editing, undo and MSQ
+save. The laptop recording profile is independent. The tune stores a snapshot,
+so later edits to a local profile require another apply and Burn.
+
+- `SdLoggingProfile` resolves `LoggingProfile.channels(ini)` using the current
+  firmware definition. It matches INI keys case-insensitively (`RPMValue` has
+  MLG label `RPM`). The preview reports missing keys and estimates record size
+  from the INI widths plus four bytes of Time and five bytes of framing.
+  Compile-time guards can remove fields on the ECU. The actual byte count is
+  the MLG header's `recordLength + 5` per sample.
+- `SdCardFieldsContent` assigns IDs in traversal order before grouping fields
+  by C++ feature guard. It emits the INI lists `sdLogChannels0`,
+  `sdLogChannels32`, etc. and C++ `sdLoggingRanges[]` in descriptor order.
+  Each range stores a first ID and count. Split ranges at ID gaps and guard
+  boundaries even when IDs are consecutive, since either guard can be disabled.
+  Disabled fields retain their IDs and count toward mask capacity. Time and RPM
+  always log via singleton `UINT16_MAX` ranges. Each custom profile pass starts
+  a fresh cursor and consumes one ID per descriptor, including skipped fields.
+- `SD_LOGGING_FIELD_MASK_SIZE` in `rusefi_config.txt` sets the mask size in bytes.
+  Firmware checks the ID range at compile time. Tuner reads the array size from
+  the ECU definition. The outer `persistent_config_s` holds `sdLoggingFieldMask` (ID `i` uses
+  bit `i % 8` of byte `i / 8`) and `sdLoggingSchemaId`. The enable flag
+  `useCustomSdLoggingProfile` shares an existing bit group in
+  `engine_configuration_s`. The schema ID is the low 31 bits of CRC32 over
+  the ordered UTF-8 channel names joined by LF without a trailing LF. This
+  fits the signed integer range used by tune tools. A disabled profile or a
+  mismatched schema selects full logging. `sdinfo` reports the applied field
+  count and flags mismatches. Reapply and Burn after a mapping change.
+- `rememberCurrentConfiguration()` publishes the profile at startup and on Burn.
+  The SD writer copies it under a mutex before writing a new header, including
+  rollover. A single selection governs count, offset, record length, descriptors
+  and values for that entire file. A Burn during logging affects the next file.
+  Direct MLG freeze frames and `forEachField` use the full catalog. The Trigger
+  profile selects regular MLG channels. Tooth capture uses its separate writer.
+
+The ECU MCP tools `get_sd_logging_profile` and `set_sd_logging_profile` use
+the same schema and mask as Tuner. `sdLoggerMode` selects the writer separately.
+When migrating from an INI with `sdTriggerLog`, verify that `sdLoggerMode` is
+**Full MLG** before testing regular MLG profiles. `sd_logging_internal` can
+be set with the writer Off because the trigger gate runs before the writer
+switch. Confirm a growing file via `sdinfo`. Its field count describes the
+applied selection while the open file can still use its previous header.
+
+For a bench test, use direct self-stimulation with ignition and injection
+disabled and verify both RPM plateaus in the resulting file. Stop stimulation
+and restore volatile tune settings before burning a new selection. On uaEFI
+F4, burns can introduce roughly one-second gaps even with continuous record
+counters. To close and reopen logs without exposing the card to the PC, use
+`unmount_sd` then `mount_to_ecu`.
 
 ### Validating .mlg data
 
@@ -215,6 +270,17 @@ ECU mode remains valid while logging is suppressed or waiting for a trigger.
 Check `sd_present` too. The ECU MCP tools `mount_to_ecu` and `mount_to_pc`
 send the TS SD mount command and wait for a fresh mode/presence report;
 see `java_console/mcp_ecu/README.md` for timeout and USB-disconnect behavior.
+
+MCP `sd_status` and `wait_for_sd_status` read the nine SD channels from one
+fresh poll, including `sd_msd` (USB mass-storage attachment). `data_logging_status`
+describes the host recorder. `sd_auto` checks the override via `sdinfo` because
+automatic selection can leave the current mode unchanged.
+
+`unmount_sd` checks mode 3 and `sd_error` since `unmountMmc()` reports a
+FatFS failure without blocking the mode change. Presence can stay set.
+`format_sd` rejects an existing mode 4 because repeated requests in that mode
+are ignored. `sdModeSwitcher()` returns FORMAT even on failure, so check
+`sd_formating` for activity and `sd_error` for the result.
 
 Console: `sdinfo` (status, pinout, SPI clocks, current file), `sdmode
 <pc|ecu|off|unmount|auto|format>`, `sdsuppresslogging`, `sd_test_write1mb`

@@ -94,6 +94,92 @@ released firmware it is downloaded automatically from rusefi.com and cached unde
 [README-mcp.md](../../README-mcp.md) at the repo root for the full resolution chain and
 troubleshooting of `Connection failed: Failed to located .ini`.
 
+## Board-provided tools
+
+The standalone server discovers `com.rusefi.mcp.McpToolProvider` implementations
+using Java `ServiceLoader`. A board can add tools without editing the shared
+catalog or dispatch switch. Providers have a public no-argument constructor and
+return a fixed collection of `McpTool` definitions and handlers. Discovery happens
+once per server, without connecting to an ECU; the catalog remains stable across
+connections. Tool names must be unique across providers and built-in tools.
+Duplicate names or invalid providers stop server construction.
+
+For example, a board module depending on `project(':mcp_ecu')` can define:
+
+```java
+package example;
+
+import com.rusefi.mcp.*;
+import org.json.simple.JSONObject;
+import java.util.Collection;
+import java.util.Collections;
+
+public final class BoardTools implements McpToolProvider {
+    @Override
+    public Collection<McpTool> getTools() {
+        JSONObject schema = new JSONObject();
+        schema.put("type", "object");
+        schema.put("properties", new JSONObject());
+        schema.put("additionalProperties", false);
+        JSONObject definition = new JSONObject();
+        definition.put("name", "example_identity");
+        definition.put("description", "Read the connected ECU identity.");
+        definition.put("inputSchema", schema);
+        return Collections.singletonList(new McpTool(definition, (context, args) -> {
+            if (!args.isEmpty()) {
+                throw new IllegalArgumentException("No arguments expected");
+            }
+            McpEcuConnection ecu = context.connect();
+            JSONObject result = new JSONObject();
+            result.put("signature", ecu.getSignature());
+            return result;
+        }));
+    }
+}
+```
+
+Register its fully qualified class name in
+`src/main/resources/META-INF/services/com.rusefi.mcp.McpToolProvider`:
+
+```text
+example.BoardTools
+```
+
+The provider classes, dependencies and service descriptor must be on the server
+classpath. A board's existing `:custom-java-ui` output is included in the Console
+bundle; it can contain this provider as well as its Console tab providers. For a
+separate provider JAR, launch with
+`java -cp 'mcp_ecu-all.jar:board-tools.jar' com.rusefi.mcp.EcuMcpServer --port SocketCAN:can0`
+(use `;` as the classpath separator on Windows). The standalone `:mcp_ecu:fatJar`
+does not automatically include `:custom-java-ui`. When combining multiple provider
+JARs into one archive, merge their service descriptors instead of discarding duplicate
+resource paths. A separate JAR on the classpath needs no resource merging.
+
+Handlers execute on the MCP request thread. They validate their own arguments;
+the declared JSON Schema describes the tool but is not automatically enforced.
+Return a JSON result body; the server adds `content`, `structuredContent` and
+`isError` as for built-in tools. Exceptions become tool error results. Optional
+definition fields such as MCP `annotations` are preserved. Log through the normal
+logging API or stderr, never stdout, which carries JSON-RPC.
+
+For board protocol operations, call `context.connect()` once and retain the
+returned `McpEcuConnection` throughout the operation. Verify `getSignature()`
+matches the intended board before sending board commands. Use
+`exchange(request, timeoutMs)` for a TS command byte followed by its payload; the
+returned CRC-checked bytes include the response code, which the handler checks.
+Each request runs through the server's communication queue, yielding to telemetry
+between chunks. Do not call `exchange` from that communication thread. The handle
+rejects disconnects, replacement connections and closed servers before dispatch
+and after the reply. It never silently switches a multi-chunk operation to another
+ECU. Queue wait is bounded to the wire timeout plus five seconds; cancellation
+does not interrupt an in-flight transaction, retry a command or prove a write
+did not happen. Keep handlers synchronous and do not retain connections or start
+background workers after a call returns.
+
+Board tools are available in standalone MCP mode, including a Console bundle
+launched in MCP mode. The in-process `ConsoleEcuSession` troubleshooting assistant
+keeps its explicit read-only catalog and does not discover board providers.
+
 ## Tools exposed over MCP
 
 Behavior common to all tools:
@@ -117,6 +203,10 @@ Behavior common to all tools:
 | `read_output_channel` | Latest gauge value by name. |
 | `capture_engine_sniffer` | Next Digital Sniffer chart as parsed events, channel summaries, and raw text. |
 | `mount_to_ecu`, `mount_to_pc` | Switch SD-card ownership and confirm the reported mount mode. |
+| `get_sd_logging_profile`, `set_sd_logging_profile` | Read, preview or burn the ECU's SD logging field selection and writer mode. |
+| `sd_status`, `wait_for_sd_status` | Read one fresh SD snapshot or wait for matching channel values. |
+| `unmount_sd`, `sd_auto` | Release the card or restore automatic ownership selection. |
+| `format_sd` | Erase the card with explicit confirmation and check the filesystem result. |
 | `start_data_logging` | Record ECU operating data to a new `.mlg` file. |
 | `stop_data_logging` | Stop recording and close the file. |
 | `data_logging_status` | Recording state, file path, sample count, and errors. |
@@ -237,10 +327,15 @@ object is absent if the connected `.ini` has no `LUASCRIPT` field (Lua-less firm
 |---|---|---|---|---|
 | `script` | string | one of `script`/`path` | — | Inline Lua source. ASCII only. Takes precedence if `path` is also given. |
 | `path` | string | one of `script`/`path` | — | Path to a `.lua` file **on the MCP-server host** (not the client). `--include <file>` directives are expanded relative to the file's directory; a missing include fails the call. |
-| `timeoutMs` | integer | no | 120000 | Write + burn timeout in milliseconds. |
+| `timeoutMs` | integer | no | 120000 | Write, burn and reset timeout in milliseconds. |
 
 Returns `success`, `bytesWritten`, `fieldSize` (same as `ecu_info`'s `maxSize`),
-`burnSucceeded`, and `error` on failure.
+`burnSucceeded`, `resetConfirmed`, and `error` on failure. Success requires both
+burn and binary acknowledgement of `luareset`. A failed reset retains the
+completed write and burn details, so do not assume that failure left the ECU
+unchanged. A missing reset reply is not automatically replayed. Verify a script
+execution marker separately: the acknowledgement confirms dispatch, not that
+the new Lua program loaded or ran successfully.
 
 ### `get_lua`
 
@@ -343,6 +438,86 @@ the host OS has mounted a drive letter.
 {"name":"mount_to_ecu","arguments":{"timeoutMs":20000}}
 {"name":"mount_to_pc","arguments":{}}
 ```
+
+### `get_sd_logging_profile` and `set_sd_logging_profile`
+
+`get_sd_logging_profile` reads the ECU tune. It reports the writer's INI label
+(`loggerMode`), `enabled` for the custom mask, the INI and stored schema IDs,
+`schemaMismatch`, `effectiveProfile` and the selected INI channel keys.
+Disabled or incompatible masks give `effectiveProfile: "full"` and an empty
+selection. The tune stores a mask, so a preset name cannot be recovered.
+An open file retains its original descriptors until the next file.
+
+`set_sd_logging_profile` requires `profile` of `full`, `idle`, `trigger` or `custom`.
+Idle and Trigger use Tuner's built-in recommendations without local edits.
+Trigger selects regular MLG channels. Tooth logging is a separate writer.
+Custom requires a nonempty `channels` array of case-insensitive INI keys.
+Time and RPM always log. Preview reports unavailable fields and an estimated
+size. Compiled board features determine the actual MLG header. An unknown
+custom key blocks a write.
+
+Profile operations read only the main tune page and check its CRC. The default
+operation burns changed settings and reports `verified: true` after a matching
+readback. If the profile already matches RAM, no burn is sent and `verified`
+is false. If the connection still has an unconfirmed main-page write, the
+apply request returns an error. Review the tune before burning: the ECU
+saves the entire page. Set `preview: true` to inspect the result without writing.
+The optional `loggerMode` is `mlg` or `off`. Omit it to preserve the writer.
+The INI label `Full MLG` selects the MLG writer even with a reduced field mask.
+Check this setting after firmware migration, as `Off` produces no MLG files.
+These tools leave host logging preferences and card ownership unchanged.
+
+```json
+{"name":"get_sd_logging_profile","arguments":{}}
+{"name":"set_sd_logging_profile","arguments":{"profile":"custom","channels":["MAPValue","VBatt"],"loggerMode":"mlg","preview":true}}
+{"name":"set_sd_logging_profile","arguments":{"profile":"idle","loggerMode":"mlg"}}
+{"name":"set_sd_logging_profile","arguments":{"profile":"full"}}
+```
+
+### `sd_status` and `wait_for_sd_status`
+
+These tools and the three SD controls below require a matching firmware and
+`.ini` with all nine SD channels. Optional `timeoutMs` defaults to 20000
+(range 1..120000) for the entire operation after connection.
+
+`sd_status` returns one fresh ECU sample. `wait_for_sd_status` requires at least
+one filter and waits for all supplied values to match in the same sample.
+Use any raw channel below as an integer filter, or substitute `mode` for
+`sdCardMode`. A timeout returns `success: false` and the last complete sample
+if one arrived. A successful read can still report a card error.
+
+| Raw channel | Meaning |
+|---|---|
+| `sdCardMode` | `mode` is 0 `idle`, 1 `ecu`, 2 `pc`, 3 `unmounted`, or 4 `formatting` |
+| `sd_present` | Firmware has an initialized card (0/1) |
+| `sd_msd` | Attached to USB mass storage (0/1) |
+| `sd_error` | Last FatFS result, decoded as `errorName` (0 is `FR_OK`) |
+| `sd_formating` | Format currently running (0/1, firmware spelling) |
+| `sdLoggingState` | Logger state code, decoded as `loggingState` |
+| `sd_logging_internal` | ECU logger active (0/1) |
+| `sd_active_wr`, `sd_active_rd` | Writing or reading at sample time (0/1) |
+
+```json
+{"name":"sd_status","arguments":{}}
+{"name":"wait_for_sd_status","arguments":{"mode":"ecu","sd_logging_internal":1,"timeoutMs":10000}}
+```
+
+### `unmount_sd`, `sd_auto` and `format_sd`
+
+Safely eject the host drive before switching away from PC ownership. After
+a timeout or USB disconnect, reconnect and check `sd_status` before taking
+further action. A command may have completed even if confirmation was lost.
+
+- `unmount_sd` waits for mode 3 with the card present and checks `sd_error`.
+  A previous filesystem error can persist when detaching from USB.
+- `sd_auto` clears the manual override, checks for a fresh `sdinfo` message
+  reporting automatic selection and returns `automatic: true` with a fresh
+  snapshot. Ownership can stay the same or change later.
+- **`format_sd` erases all card data.** It requires boolean `confirm: true`.
+  It refuses an absent card, active format or existing mode 4. It waits for
+  mode 4, inactive `sd_formating` and a zero filesystem result. Mode 4
+  persists after completion. Select a mount mode or `sd_auto` to resume use.
+  Never automatically retry a format.
 
 ### `start_data_logging`
 

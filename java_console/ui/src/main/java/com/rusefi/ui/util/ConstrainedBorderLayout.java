@@ -17,6 +17,7 @@ import java.util.List;
  * When there is spare width and a West/Center/East child is marked {@link #GROWS}, the spare
  * width goes to the marked children (up to their maximum widths) instead of only to Center, so
  * e.g. a West gauge panel can use the space a wide window offers. Center still takes what is left.
+ * Without Center, East sits next to West (or alone at the left edge) and the spare width stays on the right.
  */
 public class ConstrainedBorderLayout extends BorderLayout {
     /**
@@ -40,12 +41,19 @@ public class ConstrainedBorderLayout extends BorderLayout {
             super.layoutContainer(target);
 
             List<Component> horizontal = getVisibleHorizontalComponents();
+            Insets insets = target.getInsets();
+            int totalWidth = Math.max(0, target.getWidth() - insets.left - insets.right);
+            if (horizontal.size() == 1 && horizontal.get(0) == getLayoutComponent(EAST)) {
+                // A page whose only column is East (Script Settings) starts at the left edge, like West.
+                Component east = horizontal.get(0);
+                int width = Math.min(Math.max(0, east.getPreferredSize().width), totalWidth);
+                east.setBounds(insets.left, east.getY(), width, east.getHeight());
+                return;
+            }
             if (horizontal.size() < 2) {
                 return;
             }
 
-            Insets insets = target.getInsets();
-            int totalWidth = Math.max(0, target.getWidth() - insets.left - insets.right);
             int availableWidth = Math.max(0, totalWidth - getHgap() * (horizontal.size() - 1));
             long preferredWidth = horizontal.stream()
                 .map(Component::getPreferredSize)
@@ -53,6 +61,7 @@ public class ConstrainedBorderLayout extends BorderLayout {
                 .sum();
             if (preferredWidth <= availableWidth) {
                 growIntoSpareWidth(target, horizontal, availableWidth - (int) preferredWidth);
+                placeEastBesideWest(horizontal);
                 return;
             }
 
@@ -104,12 +113,26 @@ public class ConstrainedBorderLayout extends BorderLayout {
             Component component = horizontal.get(i);
             int width = widths[i] + (component == center ? leftover : 0);
             if (component == east) {
-                // Like BorderLayout, East stays at the right edge; without Center the rest is a gap.
+                // Like BorderLayout, East stays at the right edge; without Center, placeEastBesideWest moves it.
                 x = target.getWidth() - insets.right - width;
             }
             component.setBounds(x, reference.getY(), width, reference.getHeight());
             x += width + getHgap();
         }
+    }
+
+    /**
+     * Without a Center panel, East follows West instead of staying at the right edge: TunerStudio sizes each
+     * dialog window to its content, so its West/East pages show the two columns side by side, and a wide
+     * console window must not open a gap between them. The spare width stays after East.
+     */
+    private void placeEastBesideWest(List<Component> horizontal) {
+        Component west = getLayoutComponent(WEST);
+        Component east = getLayoutComponent(EAST);
+        if (horizontal.contains(getLayoutComponent(CENTER)) || !horizontal.contains(west) || !horizontal.contains(east)) {
+            return;
+        }
+        east.setLocation(west.getX() + west.getWidth() + getHgap(), east.getY());
     }
 
     private List<Component> getVisibleHorizontalComponents() {

@@ -7,6 +7,7 @@ import com.rusefi.config.generated.VariableRegistryValues;
 import com.rusefi.io.can.isotp.DefaultFlowControl;
 import com.rusefi.io.can.isotp.IsoTpCanDecoder;
 import com.rusefi.io.can.isotp.FlowControlledIsoTpConnector;
+import com.rusefi.io.commands.HelloCommand;
 import com.rusefi.io.serial.AbstractIoStream;
 import com.rusefi.io.serial.RateCounter;
 import com.rusefi.io.tcp.BinaryProtocolServer;
@@ -14,12 +15,14 @@ import com.rusefi.ui.StatusConsumer;
 import com.rusefi.util.HexBinary;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Optional;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 import static com.devexperts.logging.Logging.getLogging;
@@ -30,28 +33,58 @@ public class PCanIoStream extends AbstractIoStream {
     static Logging log = getLogging(PCanIoStream.class);
 
     private final IncomingDataBuffer dataBuffer;
+    private boolean awaitingSignatureStart; // guarded by dataBuffer
     private final RawCanPort can;
     private final StatusConsumer statusListener;
     private final Supplier<Executor> readerExecutorFactory;
     private final Sleeper sleeper;
     private volatile DataListener inputListener;
+    // The ECU waits up to 1 s for block CTS after pacing the rest of the block.
+    private static final int CTS_RECOVERY_MS = 1100;
+    private long retryAfterNanos;
 
     private final RateCounter totalCounter = new RateCounter();
     private final RateCounter isoTpCounter = new RateCounter();
+    // Reader-thread only. A sequence error must never leave a prefix in the binary protocol.
+    private final ByteArrayOutputStream response = new ByteArrayOutputStream();
     private final IsoTpCanDecoder canDecoder = new IsoTpCanDecoder() {
+        private byte[] flowControl;
+
         @Override
         protected void onTpFirstFrame() {
-            sendCanPacket(DefaultFlowControl.configuredFlowControl());
+            // Keep the decoder's block counter and every CTS in this reply in sync.
+            flowControl = DefaultFlowControl.configuredFlowControl(can instanceof GsUsbRawPort || can instanceof SLCANConnector);
+            sendCanPacket(flowControl);
+        }
+
+        @Override
+        protected void onTpBlockBoundary() {
+            sendCanPacket(flowControl);
         }
 
         @Override
         protected int flowControlBlockSize() {
-            return DefaultFlowControl.configuredBlockSize();
+            return Byte.toUnsignedInt(flowControl[1]);
+        }
+
+        @Override
+        protected boolean discardIncompleteMessage() {
+            response.reset();
+            return true;
         }
 
         @Override
         protected void onTpDecodeError(String message) {
-            throw new IllegalStateException(message);
+            // Orphan tails can arrive before a valid reply. Only fail an active transfer.
+            if (response.size() != 0) {
+                response.reset();
+                int pacingMs = remainingBlockFrames() * Byte.toUnsignedInt(flowControl[2]);
+                synchronized (PCanIoStream.this) {
+                    retryAfterNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CTS_RECOVERY_MS + pacingMs);
+                }
+                dataBuffer.failPendingResponse();
+                statusListener.logLine(can.describe() + " discarded ISO-TP response: " + message);
+            }
         }
     };
 
@@ -122,17 +155,37 @@ public class PCanIoStream extends AbstractIoStream {
         this.sleeper = sleeper;
         // One reader feeds both the buffer and the optional listener.
         dataBuffer = new IncomingDataBuffer(getClass().getSimpleName(), getStreamStats());
+        addCloseListener(dataBuffer::markClosed);
         startReader();
     }
 
     @Override
     public void write(byte[] bytes) throws IOException {
         try {
+            awaitRecovery();
             isoTpConnector.write(bytes);
         } catch (IOException | RuntimeException e) {
             close();
             throw e;
         }
+    }
+
+    private synchronized void awaitRecovery() throws IOException {
+        if (retryAfterNanos == 0) {
+            return;
+        }
+        try {
+            long remaining;
+            while (!isClosed() && (remaining = retryAfterNanos - System.nanoTime()) > 0) {
+                TimeUnit.NANOSECONDS.timedWait(this, remaining);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted during ISO-TP recovery", e);
+        }
+        // The reader can still receive the tail of a multi-message reply during the wait.
+        dataBuffer.dropPending();
+        retryAfterNanos = 0;
     }
 
     private void startReader() {
@@ -177,6 +230,22 @@ public class PCanIoStream extends AbstractIoStream {
         }
     }
 
+    @Nullable
+    public String readSignature() throws IOException {
+        synchronized (dataBuffer) {
+            dataBuffer.dropPending();
+            awaitingSignatureStart = true;
+        }
+        try {
+            HelloCommand.send(this);
+            return HelloCommand.getHelloResponse(dataBuffer);
+        } finally {
+            synchronized (dataBuffer) {
+                awaitingSignatureStart = false;
+            }
+        }
+    }
+
     private void readOnePacket() throws IOException {
         Optional<ClassicCanFrame> received = can.receive(100);
         if (received.isPresent()) {
@@ -200,9 +269,9 @@ public class PCanIoStream extends AbstractIoStream {
             if (isoTpConnector.acceptFlowControl(payload)) {
                 return;
             }
-            final byte[] decode;
+            final byte[] chunk;
             try {
-                decode = canDecoder.decodePacket(payload);
+                chunk = canDecoder.decodePacket(payload, payload.length);
             } catch (UncheckedIOException e) {
                 throw e.getCause();
             } catch (RuntimeException e) {
@@ -213,7 +282,24 @@ public class PCanIoStream extends AbstractIoStream {
                 close();
                 return;
             }
-            dataBuffer.addData(decode);
+            if (chunk.length == 0) {
+                return;
+            }
+            response.write(chunk, 0, chunk.length);
+            if (!canDecoder.isComplete()) {
+                return;
+            }
+            byte[] decode = response.toByteArray();
+            response.reset();
+            synchronized (dataBuffer) {
+                // A nonempty TS signature plus framing cannot fit in a single CAN frame.
+                // A late CRC footer or underrun can arrive even after the initial drain.
+                if (awaitingSignatureStart && decode.length <= 7) {
+                    return;
+                }
+                awaitingSignatureStart = false; // subsequent chunks may be short
+                dataBuffer.addData(decode);
+            }
             DataListener listener = inputListener;
             if (listener != null) {
                 listener.onDataArrived(decode);
@@ -253,6 +339,7 @@ public class PCanIoStream extends AbstractIoStream {
         } finally {
             // This also makes close idempotent if a close listener throws.
             super.close();
+            notifyAll();
         }
     }
 

@@ -7,6 +7,7 @@ import com.rusefi.Callable;
 import com.rusefi.Timeouts;
 import com.rusefi.binaryprotocol.BinaryProtocol;
 import com.rusefi.binaryprotocol.BinaryProtocolState;
+import com.rusefi.binaryprotocol.TrackedSaveClient;
 import com.rusefi.binaryprotocol.RemoteSupportOutputBatch;
 import com.rusefi.config.generated.Integration;
 import com.rusefi.core.EngineState;
@@ -15,7 +16,6 @@ import com.rusefi.core.io.UnsupportedEcuInfo;
 import com.rusefi.io.serial.BufferedSerialIoStream;
 import com.rusefi.io.serial.StreamConnector;
 import com.rusefi.io.can.NativeCanPorts;
-import com.rusefi.io.can.SLCANConnector;
 import com.rusefi.io.tcp.TcpConnector;
 import com.rusefi.io.tcp.TcpIoStream;
 import com.rusefi.util.ExitUtil;
@@ -74,6 +74,10 @@ public class LinkManager implements Closeable {
 
     public static final String LOG_VIEWER = "log viewer";
     private final CommandQueue commandQueue;
+    // Survives BinaryProtocol replacement so a lost save ACK can be queried after reconnect.
+    private final TrackedSaveClient trackedSaveClient = new TrackedSaveClient();
+
+    public TrackedSaveClient getTrackedSaveClient() { return trackedSaveClient; }
     private final OwnerMutationGate ownerMutationGate = new OwnerMutationGate();
     private volatile BooleanSupplier remoteTuningAllowed;
     private BooleanSupplier remoteOutputBatchSupported;
@@ -666,18 +670,9 @@ public class LinkManager implements Closeable {
         lastTriedPort = port; // Save port before connection attempt
         if (isLogViewerMode(port)) {
             setConnector(LinkConnector.VOID);
-        } else if (isNativeCanPort(port)) {
+        } else if (isCanPort(port)) {
             Callable<IoStream> streamFactory = () -> NativeCanPorts.open(port);
             setConnector(new StreamConnector(this, streamFactory));
-        } else if (isSlcanPort(port)) {
-            setConnector(new StreamConnector(this, () -> {
-                try {
-                    return SLCANConnector.createStream(port.substring(SLCAN_PREFIX.length()), 6);
-                } catch (java.io.IOException e) {
-                    log.info("Unable to open " + port + ": " + e.getMessage());
-                    return null;
-                }
-            }));
         } else if (TcpConnector.isTcpPort(port)) {
             Callable<IoStream> streamFactory = new Callable<IoStream>() {
                 @Override
@@ -737,13 +732,15 @@ public class LinkManager implements Closeable {
         return isNativeCanPort(port) || isSlcanPort(port);
     }
 
-    /** Only qualified programming transports, independent of tuning support. */
+    /** WinUSB must reopen the exact device that answered the tuning connection. */
     public static boolean isAutomaticOpenBltCanPort(String port) {
-        return isPcanPort(port) || isSocketCan(port);
+        return isPcanPort(port) || isSocketCan(port) || isSlcanPort(port)
+            || (isCandleLightPort(port) && !CANDLE_LIGHT.equals(port));
     }
 
     public static boolean isSlcanPort(String port) {
-        return port != null && port.startsWith(SLCAN_PREFIX);
+        return port != null && port.regionMatches(true, 0, SLCAN_PREFIX, 0, SLCAN_PREFIX.length())
+            && !port.substring(SLCAN_PREFIX.length()).trim().isEmpty();
     }
 
     public void setConnector(LinkConnector connector) {
@@ -782,6 +779,10 @@ public class LinkManager implements Closeable {
         if (this.connector == null)
             throw new NullPointerException("connector");
         this.connector.send(command, fireEvent);
+    }
+
+    public void onCanTransportFailure(BinaryProtocol failed) {
+        ConnectionWatchdog.canTransportFailed(this, failed);
     }
 
     public void restart() {
