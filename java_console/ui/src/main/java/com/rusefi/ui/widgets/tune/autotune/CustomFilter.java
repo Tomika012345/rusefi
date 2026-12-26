@@ -15,7 +15,20 @@ import java.util.regex.Pattern;
  * After the condition fails, learning stays blocked for {@link #holdSeconds}.
  */
 public final class CustomFilter {
-    public enum Mode {REQUIRE, BLOCK}
+    public enum Mode {
+        REQUIRE("Learn only when"), BLOCK("Stop when");
+
+        private final String label;
+
+        Mode(String label) {
+            this.label = label;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
 
     /** USER: typed in the filter list; INI: one of the INI's VeAnalyze filters, rebuilt from the INI on open */
     public enum Source {USER, INI}
@@ -125,6 +138,48 @@ public final class CustomFilter {
         return c;
     }
 
+    /** Whether any term reads the wideband (see {@link Sample#isLambda}). */
+    boolean readsLambda(Sample s) {
+        for (Term t : terms) {
+            if (s.isLambda(t.name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The value of the first term's name in this sample, for the live column. */
+    double firstValue(Sample s) {
+        return s.named(terms.get(0).name);
+    }
+
+    /** True when every term uses this name. */
+    boolean onlyUses(String name) {
+        for (Term t : terms) {
+            if (!t.name.equalsIgnoreCase(name)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** The same formula with every term's name and value converted (lambda ↔ AFR). */
+    CustomFilter convert(String newName, double factor, int decimals) {
+        StringBuilder sb = new StringBuilder();
+        for (Term t : terms) {
+            if (sb.length() > 0) {
+                sb.append(" && ");
+            }
+            double v = Math.round(t.value * factor * Math.pow(10, decimals)) / Math.pow(10, decimals);
+            sb.append(newName).append(' ').append(t.op).append(' ').append(number(v));
+        }
+        CustomFilter c = parse(sb.toString(), mode, holdSeconds);
+        c.enabled = enabled;
+        c.name = name;
+        c.source = source;
+        return c;
+    }
+
     public double value() {
         return terms.get(0).value;
     }
@@ -137,7 +192,8 @@ public final class CustomFilter {
     public List<String> unknownNames(Roles roles, Set<String> channels) {
         List<String> unknown = new ArrayList<>();
         for (Term t : terms) {
-            if (roles.channelFor(t.name) == null && !channels.contains(t.name)) {
+            boolean afr = "afr".equalsIgnoreCase(t.name) && roles.get(Roles.Role.LAMBDA) != null;
+            if (!afr && roles.channelFor(t.name) == null && !channels.contains(t.name)) {
                 unknown.add(t.name);
             }
         }

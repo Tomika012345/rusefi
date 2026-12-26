@@ -53,7 +53,6 @@ public final class ExclusionFilter {
     private double runningSince = Double.NaN;
     private boolean sawCranking;
     private final double[] customBlockedUntil = new double[64];
-    private double rpmBlockedUntil, mixtureBlockedUntil;
     private final List<String> blocking = new java.util.ArrayList<>();
     private boolean listHeld;
 
@@ -74,7 +73,6 @@ public final class ExclusionFilter {
         runningSince = Double.NaN;
         sawCranking = false;
         java.util.Arrays.fill(customBlockedUntil, Double.NEGATIVE_INFINITY);
-        rpmBlockedUntil = mixtureBlockedUntil = Double.NEGATIVE_INFINITY;
         blocking.clear();
     }
 
@@ -147,13 +145,18 @@ public final class ExclusionFilter {
 
         // transients from rates of change
         if (dt > 0.02 && dt < 1.5) {
-            if (rate(tps, prevTps, dt) > st.tpsRateMax || rate(map, prevMap, dt) > st.mapRateMax
-                || rate(rpm, prevRpm, dt) > st.rpmRateMax) {
+            if ((st.tpsRateEnabled && rate(tps, prevTps, dt) > st.tpsRateMax)
+                || (st.mapRateEnabled && rate(map, prevMap, dt) > st.mapRateMax)
+                || (st.rpmRateEnabled && rate(rpm, prevRpm, dt) > st.rpmRateMax)) {
                 activeNow.add(Reason.TRANSIENT);
             }
         }
 
-        if (Double.isFinite(tps) && Double.isFinite(rpm) && tps <= st.overrunTpsMax && rpm >= st.overrunRpmMin) {
+        // overrun: every ticked check holds; with none ticked it never does
+        boolean overrunChecks = st.overrunTpsEnabled || st.overrunRpmEnabled;
+        boolean tpsClosed = !st.overrunTpsEnabled || (Double.isFinite(tps) && tps <= st.overrunTpsMax);
+        boolean rpmHigh = !st.overrunRpmEnabled || (Double.isFinite(rpm) && rpm >= st.overrunRpmMin);
+        if (overrunChecks && tpsClosed && rpmHigh) {
             activeNow.add(Reason.OVERRUN);
         }
 
@@ -161,20 +164,14 @@ public final class ExclusionFilter {
         blocking.clear();
         boolean listActive = false;
         listHeld = false;
-        if (st.rpmFilterEnabled && Double.isFinite(rpm)) {
-            boolean out = rpm < st.crankingRpm || rpm > st.rpmMax;
-            rpmBlockedUntil = out ? t + st.rpmFilterHold : rpmBlockedUntil;
-            listActive |= track("RPM", out, t < rpmBlockedUntil);
-        }
-        // a fuel cut reads lean by design; the cut has its own wait [tag:fuel_cut_exhaust_wait]
-        if (st.mixtureFilterEnabled && Double.isFinite(lambda) && lambda > 0 && !activeNow.contains(Reason.FUEL_CUT)) {
-            boolean out = lambda < st.lambdaMin || lambda > st.lambdaMax;
-            mixtureBlockedUntil = out ? t + st.mixtureFilterHold : mixtureBlockedUntil;
-            listActive |= track("Mixture", out, t < mixtureBlockedUntil);
-        }
         for (int i = 0; i < st.customFilters.size() && i < customBlockedUntil.length; i++) {
             CustomFilter f = st.customFilters.get(i);
             if (!f.enabled) {
+                continue;
+            }
+            // a fuel cut reads lean by design and has its own wait [tag:fuel_cut_exhaust_wait]
+            if (activeNow.contains(Reason.FUEL_CUT) && f.readsLambda(s)) {
+                listActive |= track(f.name, false, t < customBlockedUntil[i]);
                 continue;
             }
             boolean out = !f.allows(s);

@@ -278,15 +278,12 @@ class VeAutotunePageTest {
             com.rusefi.ui.widgets.tune.autotune.AutotuneSettings st = new com.rusefi.ui.widgets.tune.autotune.AutotuneSettings();
             tabs.load(st, new com.rusefi.ui.widgets.tune.autotune.Roles(), java.util.Collections.emptySet());
             JTable t = tabs.filterTableForTests();
-            assertEquals("Mixture (λ)", t.getValueAt(1, 1));
-            assertEquals("outside 0.60 to 1.60 λ", t.getValueAt(1, 2));
+            assertEquals("Mixture", t.getValueAt(1, 1));
+            assertEquals("lambda >= 0.6 && lambda <= 1.6", t.getValueAt(1, 2));
             tabs.setAfrDisplay(true);
-            assertEquals("Mixture (AFR)", t.getValueAt(1, 1));
-            t.setValueAt("8.82 to 22.05", 1, 2);
-            com.rusefi.ui.widgets.tune.autotune.AutotuneSettings out = st.copy();
-            tabs.writeFiltersForTests(out);
-            assertEquals(1.5, out.lambdaMax, 1e-9, "kept in lambda");
-            assertEquals(0.6, out.lambdaMin, 1e-9);
+            assertEquals("afr >= 8.8 && afr <= 23.5", t.getValueAt(1, 2));
+            tabs.setAfrDisplay(false);
+            assertEquals("lambda >= 0.6 && lambda <= 1.6", t.getValueAt(1, 2), "and back");
         });
     }
 
@@ -369,14 +366,14 @@ class VeAutotunePageTest {
             com.rusefi.ui.widgets.tune.autotune.AutotuneSession tuneSession = pane.session;
             assertNotNull(tuneSession);
             double[][] start = tuneSession.learner().values();
-            // the INI's VeAnalyze filters are rows of the filter list; its RPM filter is part of the RPM row
+            // the INI's VeAnalyze filters are rows of the filter list; the RPM formula covers its RPM filters
             JTable filters = pane.filterTableForTests();
             java.util.List<String> names = new java.util.ArrayList<>();
             for (int r = 0; r < filters.getRowCount(); r++) {
-                names.add(filters.getValueAt(r, 1) + " / " + filters.getValueAt(r, 5));
+                names.add(filters.getValueAt(r, 1) + ": " + filters.getValueAt(r, 2));
             }
-            assertEquals(java.util.Arrays.asList("RPM / Built-in + INI", "Mixture (AFR) / Built-in", "Minimum CLT / INI",
-                "dTPS / INI", "VBatt / INI", "Minimum TPS / INI"), names);
+            assertEquals(java.util.Arrays.asList("RPM: rpm >= 400 && rpm <= 9000", "Mixture: afr >= 8.8 && afr <= 23.5",
+                "Minimum CLT: coolant < 60", "dTPS: deltaTps > 50", "VBatt: VBatt < 12", "Minimum TPS: TPSValue < 1"), names);
 
             button(pane, "Simulator").doClick();
             assertNotSame(tuneSession, pane.session, "the simulator runs its own session");

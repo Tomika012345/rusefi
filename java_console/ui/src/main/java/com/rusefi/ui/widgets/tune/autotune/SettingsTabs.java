@@ -186,13 +186,18 @@ final class SettingsTabs {
         }
     }
 
-    /** Conditions with hold-offs, rate thresholds, and the filter list with a hold time per row. */
+    /**
+     * Conditions with their hold-offs and their own thresholds, and the filter list of formulas with a hold time per
+     * row [tag:filter_list].
+     */
     static final class FiltersTab extends JPanel {
         static final double STOICH = 14.7;
-        private final SettingsForm form = new SettingsForm();
         private final Map<ExclusionFilter.Reason, JSpinner> hold = new java.util.EnumMap<>(ExclusionFilter.Reason.class);
         private final Map<ExclusionFilter.Reason, JCheckBox> enabled = new java.util.EnumMap<>(ExclusionFilter.Reason.class);
-        private final List<Row> rows = new ArrayList<>();
+        /** Threshold editors by settings field; their tick boxes by the boolean field */
+        private final Map<String, JSpinner> limits = new java.util.LinkedHashMap<>();
+        private final Map<String, JCheckBox> limitBoxes = new java.util.LinkedHashMap<>();
+        private final List<CustomFilter> rows = new ArrayList<>();
         private final FilterModel model = new FilterModel();
         private final JTable table = new JTable(model);
         private final JLabel status = new JLabel(" ");
@@ -202,7 +207,37 @@ final class SettingsTabs {
         private Map<String, Double> live = java.util.Collections.emptyMap();
         private boolean afr;
 
-        /** Conditions in groups, shown in two columns: engine on the left, the rest on the right. */
+        /** A threshold shown after a condition: tick box field (or null), label, value field, unit, limits. */
+        private static final class Limit {
+            final String box, label, field, unit;
+            final double min, max, step;
+
+            Limit(String box, String label, String field, String unit, double min, double max, double step) {
+                this.box = box;
+                this.label = label;
+                this.field = field;
+                this.unit = unit;
+                this.min = min;
+                this.max = max;
+                this.step = step;
+            }
+        }
+
+        private static final Map<ExclusionFilter.Reason, Limit[]> LIMITS = new java.util.EnumMap<>(ExclusionFilter.Reason.class);
+
+        static {
+            LIMITS.put(ExclusionFilter.Reason.CRANKING, new Limit[]{
+                new Limit(null, "below", "crankingRpm", "rpm", 0, 2000, 10)});
+            LIMITS.put(ExclusionFilter.Reason.TRANSIENT, new Limit[]{
+                new Limit("tpsRateEnabled", "TPS >", "tpsRateMax", "%/s", 1, 1000, 1),
+                new Limit("mapRateEnabled", "MAP >", "mapRateMax", "kPa/s", 1, 2000, 1),
+                new Limit("rpmRateEnabled", "RPM >", "rpmRateMax", "rpm/s", 10, 20000, 10)});
+            LIMITS.put(ExclusionFilter.Reason.OVERRUN, new Limit[]{
+                new Limit("overrunTpsEnabled", "TPS ≤", "overrunTpsMax", "%", 0, 20, 0.5),
+                new Limit("overrunRpmEnabled", "RPM ≥", "overrunRpmMin", "rpm", 0, 8000, 50)});
+        }
+
+        /** Conditions in groups, one row each: tick box, hold-off, then its own thresholds. */
         private static final Object[][] GROUPS = {
             {"Engine", ExclusionFilter.Reason.CRANKING, ExclusionFilter.Reason.TRIGGER_ERROR,
                 ExclusionFilter.Reason.FUEL_CUT, ExclusionFilter.Reason.OVERRUN},
@@ -210,105 +245,101 @@ final class SettingsTabs {
             {"Sensors", ExclusionFilter.Reason.WIDEBAND},
         };
 
-        /** One row of the filter list: the RPM or mixture range, or a filter (INI or the user's). */
-        static final class Row {
-            enum Kind {RPM, MIXTURE, FILTER}
-
-            final Kind kind;
-            boolean on = true;
-            double lo, hi, holdSeconds;
-            CustomFilter filter;
-            String merged;
-
-            Row(Kind kind) {
-                this.kind = kind;
-            }
-
-            String name() {
-                return kind == Kind.RPM ? "RPM" : kind == Kind.MIXTURE ? "Mixture" : filter.name;
-            }
-
-            String source() {
-                return kind != Kind.FILTER ? "Built-in" : filter.source == CustomFilter.Source.INI ? "INI" : "Yours";
-            }
-        }
-
         FiltersTab(Consumer<AutotuneSettings> apply) {
             super(new BorderLayout(6, 6));
-            JPanel left = new JPanel(new GridBagLayout());
-            JPanel right = new JPanel(new GridBagLayout());
-            int[] leftRow = {0}, rightRow = {0};
+            JPanel grid = new JPanel(new GridBagLayout());
+            int y = 0;
+            GridBagConstraints g = new GridBagConstraints();
+            g.anchor = GridBagConstraints.WEST;
+            for (String head : new String[]{"", "Hold-off", "Thresholds"}) {
+                // column headers
+                JLabel l = new JLabel(head);
+                l.setFont(l.getFont().deriveFont(Font.ITALIC));
+                g.gridx = head.isEmpty() ? 0 : head.equals("Hold-off") ? 1 : 3;
+                g.gridy = y;
+                g.insets = new Insets(0, 8, 2, 8);
+                grid.add(l, g);
+            }
+            y++;
             for (Object[] group : GROUPS) {
-                boolean engine = "Engine".equals(group[0]);
-                JPanel col = engine ? left : right;
-                int[] row = engine ? leftRow : rightRow;
-                GridBagConstraints g = new GridBagConstraints();
-                g.gridy = row[0]++;
-                g.gridx = 0;
-                g.gridwidth = 3;
-                g.anchor = GridBagConstraints.WEST;
-                g.insets = new Insets(g.gridy == 0 ? 0 : 8, 2, 2, 0);
                 JLabel header = new JLabel((String) group[0]);
                 header.setFont(header.getFont().deriveFont(Font.BOLD));
-                col.add(header, g);
+                g = new GridBagConstraints();
+                g.gridx = 0;
+                g.gridy = y++;
+                g.gridwidth = 4;
+                g.anchor = GridBagConstraints.WEST;
+                g.insets = new Insets(y == 2 ? 0 : 6, 2, 1, 0);
+                grid.add(header, g);
                 for (int i = 1; i < group.length; i++) {
                     ExclusionFilter.Reason r = (ExclusionFilter.Reason) group[i];
                     JCheckBox on = new JCheckBox(r.label, true);
                     on.setToolTipText("Unticked: " + r.label.toLowerCase(Locale.ROOT) + " never stops learning");
-                    JSpinner sp = new JSpinner(new SpinnerNumberModel(0.0, 0.0, 30.0, 0.1));
-                    ((JSpinner.DefaultEditor) sp.getEditor()).getTextField().setColumns(3);
+                    JSpinner sp = spinner(0, 0, 30, 0.1, 3);
                     sp.setToolTipText("Hold-off after " + r.label.toLowerCase(Locale.ROOT) + " clears");
-                    on.addActionListener(e -> sp.setEnabled(on.isSelected()));
                     enabled.put(r, on);
                     hold.put(r, sp);
-                    GridBagConstraints c = new GridBagConstraints();
-                    c.gridy = row[0]++;
-                    c.anchor = GridBagConstraints.WEST;
-                    c.insets = new Insets(1, 8, 1, 4);
-                    c.gridx = 0;
-                    c.weightx = 1;
-                    col.add(on, c);
-                    c.weightx = 0;
-                    c.gridx = 1;
-                    col.add(sp, c);
-                    c.gridx = 2;
-                    c.insets = new Insets(1, 0, 1, 2);
-                    col.add(new JLabel("s"), c);
+                    JPanel thresholds = new JPanel(new FlowLayout(FlowLayout.LEADING, 4, 0));
+                    List<JComponent> parts = new ArrayList<>();
+                    for (Limit lim : LIMITS.getOrDefault(r, new Limit[0])) {
+                        JComponent caption;
+                        if (lim.box != null) {
+                            JCheckBox box = new JCheckBox(lim.label, true);
+                            box.setToolTipText("Unticked: this check is left out");
+                            limitBoxes.put(lim.box, box);
+                            caption = box;
+                        } else {
+                            caption = new JLabel(lim.label);
+                        }
+                        JSpinner v = spinner(lim.min, lim.min, lim.max, lim.step, 5);
+                        limits.put(lim.field, v);
+                        thresholds.add(caption);
+                        thresholds.add(v);
+                        thresholds.add(new JLabel(lim.unit));
+                        thresholds.add(Box.createHorizontalStrut(6));
+                        parts.add(caption);
+                        parts.add(v);
+                        if (lim.box != null) {
+                            JCheckBox box = (JCheckBox) caption;
+                            box.addActionListener(e -> v.setEnabled(box.isSelected() && on.isSelected()));
+                        }
+                    }
+                    on.addActionListener(e -> refreshEnabled(r));
+                    g = new GridBagConstraints();
+                    g.gridy = y++;
+                    g.anchor = GridBagConstraints.WEST;
+                    g.insets = new Insets(0, 8, 0, 4);
+                    g.gridx = 0;
+                    grid.add(on, g);
+                    g.gridx = 1;
+                    grid.add(sp, g);
+                    g.gridx = 2;
+                    g.insets = new Insets(0, 0, 0, 12);
+                    grid.add(new JLabel("s"), g);
+                    g.gridx = 3;
+                    g.weightx = 1;
+                    g.insets = new Insets(0, 0, 0, 0);
+                    grid.add(thresholds, g);
                 }
             }
-            for (JPanel col : new JPanel[]{left, right}) {
-                // pushes the rows to the top of each column
-                GridBagConstraints fill = new GridBagConstraints();
-                fill.gridy = 99;
-                fill.weighty = 1;
-                col.add(Box.createGlue(), fill);
-            }
-            JPanel conditions = new JPanel(new GridLayout(1, 2, 24, 0));
+            JPanel conditions = new JPanel(new BorderLayout());
             conditions.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createTitledBorder("Conditions · ticked ones stop learning, plus a hold-off after they clear"),
                 BorderFactory.createEmptyBorder(2, 4, 4, 4)));
-            conditions.add(left);
-            conditions.add(right);
-
-            form.section("Thresholds")
-                .number("TPS change max %/s", "tpsRateMax", 1, 1000, 1, "Faster: transient")
-                .number("MAP change max kPa/s", "mapRateMax", 1, 2000, 1, "Faster: transient")
-                .number("RPM change max rpm/s", "rpmRateMax", 10, 20000, 10, "Faster: transient")
-                .number("Overrun: TPS at most %", "overrunTpsMax", 0, 20, 0.5, null)
-                .number("Overrun: RPM from", "overrunRpmMin", 0, 8000, 50, null);
+            conditions.add(grid, BorderLayout.WEST);
 
             table.setFillsViewportHeight(true);
             table.setRowHeight(22);
             table.getColumnModel().getColumn(COL_MODE).setCellEditor(
                 new DefaultCellEditor(new JComboBox<>(CustomFilter.Mode.values())));
-            int[] widths = {34, 130, 200, 70, 60, 110, 140};
+            int[] widths = {34, 110, 250, 110, 60, 120};
             for (int i = 0; i < widths.length; i++) {
                 table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
             }
-            table.setPreferredScrollableViewportSize(new Dimension(760, table.getRowHeight() * 8));
+            table.setPreferredScrollableViewportSize(new Dimension(700, table.getRowHeight() * 8));
             JPanel list = new JPanel(new BorderLayout(4, 4));
             list.setBorder(BorderFactory.createTitledBorder(
-                "Filter list · ticked rows stop learning while their condition holds, plus their hold time"));
+                "Filter list · each ticked formula, plus its hold time; names: rpm, map, tps, clt, lambda, afr… or channels"));
             list.add(new JScrollPane(table));
             JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEADING));
             JButton add = new JButton("Add…");
@@ -317,18 +348,17 @@ final class SettingsTabs {
             buttons.add(remove);
             buttons.add(status);
             list.add(buttons, BorderLayout.SOUTH);
-            add.setToolTipText("Add your own filter, e.g. clt > 60 or rpm > 1500 && tps < 80");
-            remove.setToolTipText("Remove one of your own filters; built-in and INI rows can only be switched off");
+            add.setToolTipText("Add a formula, e.g. clt > 60 or rpm > 1500 && tps < 80");
+            remove.setToolTipText("Remove a formula; the INI's rows can only be switched off");
             add.addActionListener(e -> {
                 String expr = JOptionPane.showInputDialog(this,
-                    "Expression (names: role aliases like clt, rpm, tps, map, iat, vss, gear, or channel names)", "clt > 60");
+                    "Formula (names: role aliases like rpm, map, tps, clt, iat, lambda, afr, vss, gear, or channel names)",
+                    "tps < 80");
                 if (expr == null) {
                     return;
                 }
                 try {
-                    Row r = new Row(Row.Kind.FILTER);
-                    r.filter = CustomFilter.parse(expr, CustomFilter.Mode.REQUIRE, 0);
-                    rows.add(r);
+                    rows.add(CustomFilter.parse(expr, CustomFilter.Mode.REQUIRE, 0));
                     model.fireTableDataChanged();
                     validateRows();
                 } catch (IllegalArgumentException ex) {
@@ -337,7 +367,7 @@ final class SettingsTabs {
             });
             remove.addActionListener(e -> {
                 int row = table.getSelectedRow();
-                if (row >= 0 && rows.get(row).kind == Row.Kind.FILTER && rows.get(row).filter.source == CustomFilter.Source.USER) {
+                if (row >= 0 && rows.get(row).source == CustomFilter.Source.USER) {
                     rows.remove(row);
                     model.fireTableDataChanged();
                     validateRows();
@@ -346,7 +376,7 @@ final class SettingsTabs {
 
             JPanel column = new JPanel();
             column.setLayout(new BoxLayout(column, BoxLayout.Y_AXIS));
-            for (JComponent c : new JComponent[]{conditions, form, list}) {
+            for (JComponent c : new JComponent[]{conditions, list}) {
                 c.setAlignmentX(LEFT_ALIGNMENT);
                 column.add(c);
                 column.add(Box.createVerticalStrut(6));
@@ -368,12 +398,41 @@ final class SettingsTabs {
             });
         }
 
-        /** The form, the condition switches and the filter list into s. */
+        private static JSpinner spinner(double value, double min, double max, double step, int columns) {
+            JSpinner sp = new JSpinner(new SpinnerNumberModel(value, min, max, step));
+            ((JSpinner.DefaultEditor) sp.getEditor()).getTextField().setColumns(columns);
+            // compact: a few digits and the arrows, so a condition and its thresholds fit one row
+            Dimension d = sp.getPreferredSize();
+            sp.setPreferredSize(new Dimension(columns * 11 + 26, d.height));
+            return sp;
+        }
+
+        /** A condition's hold-off and thresholds follow its tick box; a threshold also follows its own. */
+        private void refreshEnabled(ExclusionFilter.Reason r) {
+            boolean on = enabled.get(r).isSelected();
+            hold.get(r).setEnabled(on);
+            for (Limit lim : LIMITS.getOrDefault(r, new Limit[0])) {
+                JCheckBox box = lim.box == null ? null : limitBoxes.get(lim.box);
+                if (box != null) {
+                    box.setEnabled(on);
+                }
+                limits.get(lim.field).setEnabled(on && (box == null || box.isSelected()));
+            }
+        }
+
+        private static java.lang.reflect.Field field(String name) {
+            try {
+                return AutotuneSettings.class.getField(name);
+            } catch (NoSuchFieldException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        /** The condition switches, thresholds and the filter list into s. */
         void write(AutotuneSettings s) {
             if (table.isEditing()) {
                 table.getCellEditor().stopCellEditing();
             }
-            form.write(s);
             for (Map.Entry<ExclusionFilter.Reason, JSpinner> en : hold.entrySet()) {
                 s.holdOffSeconds.put(en.getKey(), ((Number) en.getValue().getValue()).doubleValue());
             }
@@ -383,33 +442,38 @@ final class SettingsTabs {
                     s.disabledConditions.add(en.getKey());
                 }
             }
-            s.customFilters.clear();
-            for (Row r : rows) {
-                switch (r.kind) {
-                    case RPM:
-                        s.rpmFilterEnabled = r.on;
-                        s.crankingRpm = r.lo;
-                        s.rpmMax = r.hi;
-                        s.rpmFilterHold = r.holdSeconds;
-                        break;
-                    case MIXTURE:
-                        s.mixtureFilterEnabled = r.on;
-                        s.lambdaMin = r.lo;
-                        s.lambdaMax = r.hi;
-                        s.mixtureFilterHold = r.holdSeconds;
-                        break;
-                    default:
-                        s.customFilters.add(r.filter.copy());
+            try {
+                for (Map.Entry<String, JSpinner> en : limits.entrySet()) {
+                    field(en.getKey()).setDouble(s, ((Number) en.getValue().getValue()).doubleValue());
                 }
+                for (Map.Entry<String, JCheckBox> en : limitBoxes.entrySet()) {
+                    field(en.getKey()).setBoolean(s, en.getValue().isSelected());
+                }
+            } catch (IllegalAccessException e) {
+                throw new IllegalStateException(e);
+            }
+            s.customFilters.clear();
+            for (CustomFilter f : rows) {
+                s.customFilters.add(f.copy());
             }
             s.syncIniOverrides();
         }
 
+        /** Shows mixture formulas in AFR (true) or lambda: the Mixture row is rewritten in that unit. */
         void setAfrDisplay(boolean afr) {
-            if (this.afr != afr) {
-                this.afr = afr;
-                model.fireTableDataChanged();
+            this.afr = afr;
+            for (int i = 0; i < rows.size(); i++) {
+                CustomFilter f = rows.get(i);
+                if (f.source != CustomFilter.Source.USER || !"Mixture".equals(f.name)) {
+                    continue;
+                }
+                if (afr && f.onlyUses("lambda")) {
+                    rows.set(i, f.convert("afr", STOICH, 1));
+                } else if (!afr && f.onlyUses("afr")) {
+                    rows.set(i, f.convert("lambda", 1 / STOICH, 2));
+                }
             }
+            model.fireTableDataChanged();
         }
 
         void writeForTests(AutotuneSettings s) {
@@ -418,6 +482,10 @@ final class SettingsTabs {
 
         JTable tableForTests() {
             return table;
+        }
+
+        Map<String, JCheckBox> limitBoxesForTests() {
+            return limitBoxes;
         }
 
         void live(Map<String, Double> frame) {
@@ -431,57 +499,44 @@ final class SettingsTabs {
             working = s.copy();
             this.roles = roles;
             this.channels = channels;
-            form.read(working);
             for (Map.Entry<ExclusionFilter.Reason, JSpinner> en : hold.entrySet()) {
                 en.getValue().setValue(working.holdOff(en.getKey()));
-                boolean on = working.isConditionEnabled(en.getKey());
-                enabled.get(en.getKey()).setSelected(on);
-                en.getValue().setEnabled(on);
+                enabled.get(en.getKey()).setSelected(working.isConditionEnabled(en.getKey()));
+            }
+            try {
+                for (Map.Entry<String, JSpinner> en : limits.entrySet()) {
+                    SpinnerNumberModel m = (SpinnerNumberModel) en.getValue().getModel();
+                    double v = field(en.getKey()).getDouble(working);
+                    en.getValue().setValue(Math.max(((Number) m.getMinimum()).doubleValue(),
+                        Math.min(((Number) m.getMaximum()).doubleValue(), v)));
+                }
+                for (Map.Entry<String, JCheckBox> en : limitBoxes.entrySet()) {
+                    en.getValue().setSelected(field(en.getKey()).getBoolean(working));
+                }
+            } catch (IllegalAccessException e) {
+                throw new IllegalStateException(e);
+            }
+            for (ExclusionFilter.Reason r : enabled.keySet()) {
+                refreshEnabled(r);
             }
             rows.clear();
-            Row rpm = new Row(Row.Kind.RPM);
-            rpm.on = working.rpmFilterEnabled;
-            rpm.lo = working.crankingRpm;
-            rpm.hi = working.rpmMax;
-            rpm.holdSeconds = working.rpmFilterHold;
-            rows.add(rpm);
-            Row mix = new Row(Row.Kind.MIXTURE);
-            mix.on = working.mixtureFilterEnabled;
-            mix.lo = working.lambdaMin;
-            mix.hi = working.lambdaMax;
-            mix.holdSeconds = working.mixtureFilterHold;
-            rows.add(mix);
-            // INI filters on the RPM or lambda channel are part of these rows
-            rpm.merged = working.mergedIniFilters.get("RPM");
-            mix.merged = working.mergedIniFilters.get("Mixture");
-            // the INI's rows first, then the user's
+            // the formulas in their order; the INI's rows after the RPM and Mixture rows
             for (CustomFilter f : working.customFilters) {
-                if (f.source == CustomFilter.Source.INI) {
-                    Row r = new Row(Row.Kind.FILTER);
-                    r.filter = f.copy();
-                    rows.add(r);
-                }
+                rows.add(f.copy());
             }
-            for (CustomFilter f : working.customFilters) {
-                if (f.source == CustomFilter.Source.USER) {
-                    Row r = new Row(Row.Kind.FILTER);
-                    r.filter = f.copy();
-                    rows.add(r);
-                }
-            }
-            model.fireTableDataChanged();
+            setAfrDisplay(afr);
             validateRows();
         }
 
         private void validateRows() {
             StringBuilder sb = new StringBuilder();
-            for (Row r : rows) {
-                if (r.kind != Row.Kind.FILTER || r.filter.source != CustomFilter.Source.USER) {
+            for (CustomFilter f : rows) {
+                if (f.source != CustomFilter.Source.USER) {
                     continue;
                 }
-                List<String> unknown = r.filter.unknownNames(roles, channels);
+                List<String> unknown = f.unknownNames(roles, channels);
                 if (!unknown.isEmpty()) {
-                    sb.append(r.filter.expression).append(": unknown ").append(String.join(", ", unknown)).append("  ");
+                    sb.append(f.name).append(": unknown ").append(String.join(", ", unknown)).append("  ");
                 }
             }
             status.setText(sb.length() == 0 ? "All names found in the INI" : sb.toString());
@@ -493,36 +548,21 @@ final class SettingsTabs {
             status.setForeground(new Color(0xc62828)); // [tag:fixed_color] status/data colour with the same meaning in every theme
         }
 
-        static final int COL_ON = 0, COL_NAME = 1, COL_CONDITION = 2, COL_MODE = 3, COL_HOLD = 4, COL_SOURCE = 5, COL_LIVE = 6;
+        static final int COL_ON = 0, COL_NAME = 1, COL_FORMULA = 2, COL_MODE = 3, COL_HOLD = 4, COL_LIVE = 5;
 
-        private String rangeText(Row r) {
-            if (r.kind == Row.Kind.RPM) {
-                return String.format(Locale.ROOT, "outside %.0f to %.0f rpm", r.lo, r.hi);
-            }
-            double k = afr ? STOICH : 1;
-            return String.format(Locale.ROOT, afr ? "outside %.1f to %.1f AFR" : "outside %.2f to %.2f λ", r.lo * k, r.hi * k);
-        }
-
-        private String liveText(Row r) {
+        private String liveText(CustomFilter f) {
             if (live.isEmpty()) {
                 return "";
             }
             Sample s = new Sample(0, live, roles);
-            if (r.kind == Row.Kind.RPM || r.kind == Row.Kind.MIXTURE) {
-                double v = r.kind == Row.Kind.RPM ? s.rpm() : s.lambda();
-                if (!Double.isFinite(v)) {
-                    return "No data";
-                }
-                boolean in = v >= r.lo && v <= r.hi;
-                String shown = r.kind == Row.Kind.RPM ? String.format(Locale.ROOT, "%.0f", v)
-                    : String.format(Locale.ROOT, afr ? "%.1f" : "%.3f", v * (afr ? STOICH : 1));
-                return shown + "  " + (in ? "Pass" : "Blocked");
-            }
-            return r.filter.allows(s) ? "Pass" : "Blocked";
+            double v = f.firstValue(s);
+            String value = !Double.isFinite(v) ? "no data" : Math.abs(v) >= 100 ? String.format(Locale.ROOT, "%.0f", v)
+                : String.format(Locale.ROOT, "%.2f", v);
+            return value + "  " + (f.allows(s) ? "Pass" : "Blocked");
         }
 
         private final class FilterModel extends AbstractTableModel {
-            final String[] cols = {"On", "Filter", "Stops learning when", "Mode", "Hold (s)", "Source", "Live"};
+            final String[] cols = {"On", "Filter", "Formula", "Mode", "Hold (s)", "Live"};
 
             public int getRowCount() {
                 return rows.size();
@@ -541,62 +581,48 @@ final class SettingsTabs {
             }
 
             public boolean isCellEditable(int r, int c) {
-                Row row = rows.get(r);
+                CustomFilter f = rows.get(r);
+                boolean user = f.source == CustomFilter.Source.USER;
                 switch (c) {
                     case COL_ON:
                     case COL_HOLD:
                         return true;
-                    case COL_CONDITION:
-                        return row.kind != Row.Kind.FILTER || row.filter.source == CustomFilter.Source.USER || row.filter.valueEditable;
+                    case COL_FORMULA:
+                        return user || f.valueEditable;
                     case COL_MODE:
-                        return row.kind == Row.Kind.FILTER && row.filter.source == CustomFilter.Source.USER;
+                        return user;
                     default:
                         return false;
                 }
             }
 
             public Object getValueAt(int r, int c) {
-                Row row = rows.get(r);
+                CustomFilter f = rows.get(r);
                 switch (c) {
-                    case COL_ON: return row.kind == Row.Kind.FILTER ? row.filter.enabled : row.on;
-                    case COL_NAME: return row.kind == Row.Kind.MIXTURE ? (afr ? "Mixture (AFR)" : "Mixture (λ)") : row.name();
-                    case COL_CONDITION:
-                        if (row.kind != Row.Kind.FILTER) {
-                            return rangeText(row);
-                        }
-                        return row.filter.mode == CustomFilter.Mode.REQUIRE ? "not " + row.filter.expression : row.filter.expression;
-                    case COL_MODE:
-                        return row.kind == Row.Kind.FILTER ? row.filter.mode : "Range";
-                    case COL_HOLD: return row.kind == Row.Kind.FILTER ? row.filter.holdSeconds : row.holdSeconds;
-                    case COL_SOURCE: return row.source() + (row.merged == null ? "" : " + INI");
-                    default: return liveText(row);
+                    case COL_ON: return f.enabled;
+                    case COL_NAME: return f.name.equals(f.expression) ? "" : f.name;
+                    case COL_FORMULA: return f.expression;
+                    case COL_MODE: return f.mode;
+                    case COL_HOLD: return f.holdSeconds;
+                    default: return liveText(f);
                 }
             }
 
             public void setValueAt(Object v, int r, int c) {
-                Row row = rows.get(r);
+                CustomFilter f = rows.get(r);
                 try {
                     switch (c) {
                         case COL_ON:
-                            if (row.kind == Row.Kind.FILTER) {
-                                row.filter.enabled = (Boolean) v;
-                            } else {
-                                row.on = (Boolean) v;
-                            }
+                            f.enabled = (Boolean) v;
                             break;
                         case COL_HOLD:
-                            double h = Math.max(0, Math.min(30, ((Number) v).doubleValue()));
-                            if (row.kind == Row.Kind.FILTER) {
-                                row.filter = row.filter.withHold(h);
-                            } else {
-                                row.holdSeconds = h;
-                            }
+                            rows.set(r, f.withHold(Math.max(0, Math.min(30, ((Number) v).doubleValue()))));
                             break;
                         case COL_MODE:
-                            row.filter = keep(row.filter, CustomFilter.parse(row.filter.expression, (CustomFilter.Mode) v, row.filter.holdSeconds));
+                            rows.set(r, renamed(f, CustomFilter.parse(f.expression, (CustomFilter.Mode) v, f.holdSeconds)));
                             break;
-                        case COL_CONDITION:
-                            setCondition(row, String.valueOf(v));
+                        case COL_FORMULA:
+                            rows.set(r, formula(f, String.valueOf(v)));
                             break;
                         default:
                     }
@@ -607,43 +633,29 @@ final class SettingsTabs {
             }
         }
 
-        private static CustomFilter keep(CustomFilter old, CustomFilter n) {
-            n.enabled = old.enabled;
+        /** n with f's on/off and name (a user formula without a name of its own is named by its text). */
+        private static CustomFilter renamed(CustomFilter f, CustomFilter n) {
+            n.enabled = f.enabled;
+            n.name = f.name.equals(f.expression) ? n.expression : f.name;
             return n;
         }
 
         private static final java.util.regex.Pattern NUMBER = java.util.regex.Pattern.compile("-?[0-9]+(?:\\.[0-9]+)?");
 
-        /** Ranges take two numbers ("400 to 9000"), INI rows a new value, user rows a whole expression. */
-        private void setCondition(Row row, String text) {
-            if (row.kind == Row.Kind.FILTER && row.filter.source == CustomFilter.Source.USER) {
-                String expr = text.trim().startsWith("not ") ? text.trim().substring(4) : text;
-                row.filter = keep(row.filter, CustomFilter.parse(expr, row.filter.mode, row.filter.holdSeconds));
-                return;
+        /** User rows take a whole formula; the INI's rows a new value (their channel and operator stay). */
+        private static CustomFilter formula(CustomFilter f, String text) {
+            if (f.source == CustomFilter.Source.USER) {
+                return renamed(f, CustomFilter.parse(text, f.mode, f.holdSeconds));
             }
-            List<Double> numbers = new ArrayList<>();
             java.util.regex.Matcher m = NUMBER.matcher(text);
+            Double last = null;
             while (m.find()) {
-                numbers.add(Double.parseDouble(m.group()));
+                last = Double.parseDouble(m.group());
             }
-            if (row.kind == Row.Kind.FILTER) {
-                if (numbers.isEmpty()) {
-                    throw new IllegalArgumentException("Type the new value, e.g. 70");
-                }
-                row.filter = row.filter.withValue(numbers.get(numbers.size() - 1));
-                return;
+            if (last == null) {
+                throw new IllegalArgumentException("Type the new value, e.g. 70");
             }
-            if (numbers.size() < 2) {
-                throw new IllegalArgumentException("Type two numbers, e.g. 400 to 9000");
-            }
-            double lo = Math.min(numbers.get(0), numbers.get(1)), hi = Math.max(numbers.get(0), numbers.get(1));
-            if (row.kind == Row.Kind.MIXTURE) {
-                double k = afr ? STOICH : 1;
-                lo = Math.max(0.3, lo / k);
-                hi = Math.min(3.0, hi / k);
-            }
-            row.lo = lo;
-            row.hi = hi;
+            return f.withValue(last);
         }
     }
 

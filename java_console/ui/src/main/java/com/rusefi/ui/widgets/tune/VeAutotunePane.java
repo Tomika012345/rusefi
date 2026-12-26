@@ -148,7 +148,7 @@ public final class VeAutotunePane extends JPanel {
         log.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
         autofillButton.addActionListener(e -> openAutofill());
         refreshAutofillButton();
-        filtersButton.addActionListener(e -> openWindow("Filters", settingsTabs.filters(), new Dimension(820, 860)));
+        filtersButton.addActionListener(e -> openWindow("Filters", settingsTabs.filters(), new Dimension(940, 780)));
         settingsButton.addActionListener(e -> openWindow("Tuning settings", settingsWindowTabs(), new Dimension(720, 760)));
         logButton.addActionListener(e -> {
             unreadWarnings = 0;
@@ -977,11 +977,10 @@ public final class VeAutotunePane extends JPanel {
 
     /**
      * The INI's VeAnalyze filters as rows of the filter list [tag:filter_list], with the state they had last time.
-     * Filters on the RPM or lambda channel are folded into the built-in RPM and Mixture rows.
+     * Filters on the RPM or lambda channel are left out: the RPM and Mixture formulas cover them.
      */
     private void setupIniFilters() {
         settings.customFilters.removeIf(f -> f.source == CustomFilter.Source.INI);
-        settings.mergedIniFilters.clear();
         String rpmChannel = roles.get(Roles.Role.RPM), lambdaChannel = roles.get(Roles.Role.LAMBDA);
         List<CustomFilter> rows = new ArrayList<>();
         Set<String> seen = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
@@ -990,10 +989,8 @@ public final class VeAutotunePane extends JPanel {
                 continue;
             }
             String channel = f.getOutputChannel();
-            String into = channel.equalsIgnoreCase(String.valueOf(rpmChannel)) ? "RPM"
-                : channel.equalsIgnoreCase(String.valueOf(lambdaChannel)) ? "Mixture" : null;
-            if (into != null) {
-                settings.mergedIniFilters.merge(into, f.getDisplayName(), (x, y) -> x + ", " + y);
+            // the RPM and Mixture formulas cover the INI's filters on those channels
+            if (channel.equalsIgnoreCase(String.valueOf(rpmChannel)) || channel.equalsIgnoreCase(String.valueOf(lambdaChannel))) {
                 continue;
             }
             try {
@@ -1007,8 +1004,12 @@ public final class VeAutotunePane extends JPanel {
                 logLine("INI filter " + f.getDisplayName() + " not used: " + e.getMessage());
             }
         }
-        // the INI's rows go first, the user's after them
-        settings.customFilters.addAll(0, rows);
+        // the INI's rows go after the RPM and Mixture formulas, before the user's own
+        int at = 0;
+        while (at < settings.customFilters.size() && Arrays.asList("RPM", "Mixture").contains(settings.customFilters.get(at).name)) {
+            at++;
+        }
+        settings.customFilters.addAll(at, rows);
         session.settings().customFilters.clear();
         session.settings().customFilters.addAll(settings.customFilters);
     }

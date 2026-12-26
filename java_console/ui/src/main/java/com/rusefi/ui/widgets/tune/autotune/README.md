@@ -34,21 +34,25 @@ Nothing is burned to flash unless you press **Burn to flash…**.
   right-hand column with the learning-condition lights, then coverage (one summary line, the two main risks,
   the groups that have cells) and hints when there are any. The
   target table is its own Tuning page.
-* **Filters…**: one column. *Conditions* (Engine: cranking / after start, trigger error, fuel cut, overrun |
-  Fuelling: accel enrichment, wall wetting, transient | Sensors: wideband not ready), each a tick box (unticked:
-  it never stops learning, shown as "off" on the page) and its hold-off in seconds. *Thresholds*: TPS / MAP / RPM
-  change max (faster: transient) and the overrun TPS and RPM. The *filter list* [tag:filter_list]: one table of
-  rows, each with on/off, what stops learning, mode, its own hold time, source and a live Pass / Blocked:
-  * RPM (built-in): outside "from to" rpm. Its "from" is also the cranking threshold. The INI's filters on the
-    RPM channel (Minimum RPM, Low RPM) are folded into this row (source "Built-in + INI").
-  * Mixture (built-in): outside "from to", in λ or AFR as the tune's `useLambdaOnInterface` says (stored as λ).
-    The INI's filters on the lambda channel fold in here too. It does not arm during a fuel cut, which reads lean
-    by design and has its own wait (dead time + 3 × lag at that point, by time, so a far-off table cannot block it).
-  * The INI's other VeAnalyze filters (`channel op value`, `&` for flag bits): their value is editable where the INI
-    allows it; on/off, value and hold are kept by name and the rows rebuilt from the INI on open.
-  * Your own filters such as `clt > 60` or `rpm > 1500 && tps < 80` (require or block), added and removed here.
+* **Filters…**: two parts.
+  * *Conditions*, grouped Engine (cranking / after start, trigger error, fuel cut, overrun), Fuelling (accel
+    enrichment, wall wetting, transient) and Sensors (wideband not ready: no lambda reading). Each row: a tick box
+    (unticked: it never stops learning, shown as "off" on the page), its hold-off in seconds, and its own
+    thresholds: cranking below N rpm; overrun when every ticked check holds (TPS ≤ %, RPM ≥; none ticked: never);
+    transient when any ticked rate is above its limit (TPS %/s, MAP kPa/s, RPM rpm/s).
+  * The *filter list* [tag:filter_list] of formulas: on/off, name, formula, mode ("Learn only when" or "Stop
+    when"), its own hold time and a live value with Pass / Blocked. Formulas are terms `name op value` joined by
+    `&&` (`<`, `>`, `<=`, `>=`, `=`, `!=`, `&` for flag bits); names are role aliases (rpm, map, tps, clt, iat,
+    lambda, vss, gear…), `afr` (lambda × 14.7) or channel names. The list starts with *RPM*
+    (`rpm >= 400 && rpm <= 9000`) and *Mixture* (`lambda >= 0.6 && lambda <= 1.6`, rewritten as
+    `afr >= 8.8 && afr <= 23.5` when the tune shows AFR), then the INI's VeAnalyze filters (their value is
+    editable where the INI allows it; on/off, value and hold are kept by name and the rows rebuilt from the INI on
+    open; its filters on the RPM and lambda channels are left out, the two formulas cover them), then your own.
+    Formulas that read the wideband do not arm during a fuel cut, which reads lean by design and has its own
+    wait (dead time + 3 × lag at that point, by time, so a far-off table cannot block it).
   A row that holds stops learning ("Not learning: filter Minimum CLT"); a row in its hold time acts like a hold-off,
-  so a condition that is active now is reported first. Warm-up is the INI's Minimum CLT filter, or `clt > 60`.
+  so a condition that is active now is reported first. Settings saved before the formulas get their RPM and mixture
+  limits as the two formulas, and lose the old default `clt > 60` (the INI's Minimum CLT does that job).
 * **Tuning settings…**: crediting, correction, averaging, strength, authority (step, total, direction, idle and
   high-load regions), smoothing while learning (with a kernel preview), tuned / auto-lock / drift, lean alarm
   and autofill margins. Presets: Safe first drive (default), Rough-in, Refine, Maintain, Custom. Its second tab,

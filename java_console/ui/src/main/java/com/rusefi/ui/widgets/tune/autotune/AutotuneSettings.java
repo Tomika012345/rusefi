@@ -113,26 +113,26 @@ public final class AutotuneSettings {
     public double leanAlarmSeconds = 0.5;
 
     // exclusion filter
-    public double crankingRpm = 400;   // learning RPM from (below: cranking)
-    public double rpmMax = 9000;       // learning RPM to (above: RPM above range)
-    public double lambdaMin = 0.6;
-    public double lambdaMax = 1.6;
-    /** Filter list, built-in rows: RPM from crankingRpm to rpmMax, mixture from lambdaMin to lambdaMax [tag:filter_list] */
-    public boolean rpmFilterEnabled = true;
-    public double rpmFilterHold = 0.5;
-    public boolean mixtureFilterEnabled = true;
-    public double mixtureFilterHold = 0.5;
-    /** "RPM" / "Mixture" to the INI filters folded into that built-in row (not saved; set when the INI opens) */
-    public final transient java.util.Map<String, String> mergedIniFilters = new java.util.LinkedHashMap<>();
+    /** Below this RPM: cranking (the Cranking / after start condition) */
+    public double crankingRpm = 400;
     /** The INI filters' on/off, value and hold, by name: the INI rows are rebuilt from the INI on open */
     public final java.util.Map<String, double[]> iniFilterOverrides = new java.util.LinkedHashMap<>();
+    // transient: any ticked rate above its limit; overrun: every ticked check holds (none ticked: never)
+    public boolean tpsRateEnabled = true;
     public double tpsRateMax = 40;      // %/s
+    public boolean mapRateEnabled = true;
     public double mapRateMax = 60;      // kPa/s
+    public boolean rpmRateEnabled = true;
     public double rpmRateMax = 1000;    // rpm/s
+    public boolean overrunTpsEnabled = true;
     public double overrunTpsMax = 1;
+    public boolean overrunRpmEnabled = true;
     public double overrunRpmMin = 1500;
+    /** 2: the RPM and mixture limits are formulas in the filter list */
+    public int filterListVersion = FILTER_LIST_VERSION;
+    static final int FILTER_LIST_VERSION = 2;
     public final Map<ExclusionFilter.Reason, Double> holdOffSeconds = new EnumMap<>(ExclusionFilter.Reason.class);
-    /** The filter list below the two built-in rows: the INI's filters, then the user's own */
+    /** The filter list [tag:filter_list]: the RPM and Mixture formulas, the INI's filters, then the user's own */
     public final List<CustomFilter> customFilters = new ArrayList<>();
 
     /** Remembers the INI rows' state, so it survives the next open of the INI. */
@@ -177,7 +177,24 @@ public final class AutotuneSettings {
         for (ExclusionFilter.Reason reason : ExclusionFilter.Reason.values()) {
             holdOffSeconds.put(reason, reason.defaultHoldOff);
         }
-        // warm-up comes from the INI's own filters (Minimum CLT); add clt > 60 yourself without one
+        customFilters.add(rpmFilter(400, 9000));
+        customFilters.add(mixtureFilter(0.6, 1.6));
+    }
+
+    /** The default RPM row: learn only between two RPMs. */
+    static CustomFilter rpmFilter(double from, double to) {
+        CustomFilter c = CustomFilter.parse("rpm >= " + CustomFilter.number(from) + " && rpm <= " + CustomFilter.number(to),
+            CustomFilter.Mode.REQUIRE, 0.5);
+        c.name = "RPM";
+        return c;
+    }
+
+    /** The default Mixture row: learn only between two lambdas. */
+    static CustomFilter mixtureFilter(double from, double to) {
+        CustomFilter c = CustomFilter.parse("lambda >= " + CustomFilter.number(from) + " && lambda <= " + CustomFilter.number(to),
+            CustomFilter.Mode.REQUIRE, 0.5);
+        c.name = "Mixture";
+        return c;
     }
 
     public static AutotuneSettings of(Preset preset) {
@@ -253,8 +270,6 @@ public final class AutotuneSettings {
         c.holdOffSeconds.putAll(holdOffSeconds);
         c.disabledConditions.clear();
         c.disabledConditions.addAll(disabledConditions);
-        c.mergedIniFilters.clear();
-        c.mergedIniFilters.putAll(mergedIniFilters);
         c.iniFilterOverrides.clear();
         for (java.util.Map.Entry<String, double[]> e : iniFilterOverrides.entrySet()) {
             c.iniFilterOverrides.put(e.getKey(), e.getValue().clone());

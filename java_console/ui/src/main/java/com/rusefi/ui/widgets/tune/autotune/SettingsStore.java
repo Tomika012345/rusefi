@@ -74,6 +74,7 @@ final class SettingsStore {
             j.put("mode", c.mode.name());
             j.put("hold", c.holdSeconds);
             j.put("enabled", c.enabled);
+            j.put("name", c.name);
             custom.add(j);
         }
         o.put("customFilters", custom);
@@ -151,11 +152,37 @@ final class SettingsStore {
                         CustomFilter.Mode.valueOf((String) j.get("mode")),
                         j.get("hold") instanceof Number ? ((Number) j.get("hold")).doubleValue() : 0);
                     c.enabled = !Boolean.FALSE.equals(j.get("enabled"));
+                    if (j.get("name") instanceof String) {
+                        c.name = (String) j.get("name");
+                    }
                     s.customFilters.add(c);
                 } catch (RuntimeException ignored) {
                 }
             }
         }
+        migrateFilterList(o, s);
         return s;
+    }
+
+    /**
+     * Settings written before the filter list held formulas [tag:filter_list]: their RPM and mixture limits become
+     * the RPM and Mixture rows, and the old default clt > 60 filter goes (the INI's Minimum CLT does that job).
+     */
+    private static void migrateFilterList(JSONObject o, AutotuneSettings s) {
+        Object v = o.get("filterListVersion");
+        if (v instanceof Number && ((Number) v).intValue() >= AutotuneSettings.FILTER_LIST_VERSION) {
+            return;
+        }
+        if (o.get("customFilters") instanceof JSONArray) {
+            s.customFilters.removeIf(f -> f.expression.replace(" ", "").equals("clt>60"));
+            s.customFilters.add(0, AutotuneSettings.mixtureFilter(number(o, "lambdaMin", 0.6), number(o, "lambdaMax", 1.6)));
+            s.customFilters.add(0, AutotuneSettings.rpmFilter(number(o, "crankingRpm", 400), number(o, "rpmMax", 9000)));
+        }
+        s.filterListVersion = AutotuneSettings.FILTER_LIST_VERSION;
+    }
+
+    private static double number(JSONObject o, String key, double fallback) {
+        Object v = o.get(key);
+        return v instanceof Number ? ((Number) v).doubleValue() : fallback;
     }
 }

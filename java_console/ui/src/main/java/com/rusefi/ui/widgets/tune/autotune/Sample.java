@@ -35,14 +35,22 @@ public final class Sample {
         return Double.isFinite(get(role));
     }
 
-    /** Role alias or raw channel name. */
+    /** Role alias or raw channel name; "afr" is lambda × 14.7 when no channel has that name. */
     public double named(String name) {
+        if ("afr".equalsIgnoreCase(name) && !values.containsKey(name)) {
+            return get(Roles.Role.LAMBDA) * 14.7;
+        }
         Roles.Role role = Roles.Role.byAlias(name);
         if (role != null && roles.get(role) != null) {
             return get(role);
         }
         Double v = values.get(name);
         return v == null ? Double.NaN : v;
+    }
+
+    /** Whether a filter name reads the wideband: "lambda", "afr" or the lambda channel itself. */
+    public boolean isLambda(String name) {
+        return "lambda".equalsIgnoreCase(name) || "afr".equalsIgnoreCase(name) || name.equals(roles.get(Roles.Role.LAMBDA));
     }
 
     public double target() {
