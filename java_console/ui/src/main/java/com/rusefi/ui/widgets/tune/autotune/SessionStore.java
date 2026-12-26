@@ -14,8 +14,8 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * Saves sessions (settings, mapping, learned values, statistics, locks, delay table) per firmware
- * signature and table, so a session can be continued on reconnect; also writes backups.
+ * Saves the settings, mapping and delay table per firmware signature and table, so they carry over to the next
+ * session (learning itself starts fresh), and writes backups with the learned values and statistics.
  */
 public final class SessionStore {
     public static final class Saved {

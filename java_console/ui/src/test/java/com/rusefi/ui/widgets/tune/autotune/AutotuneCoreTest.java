@@ -280,7 +280,7 @@ class AutotuneCoreTest {
         assertEquals(st.disabledConditions, copy.disabledConditions);
         AutotuneSettings loaded = SettingsStore.fromJson(SettingsStore.toJson(st));
         assertEquals(st.disabledConditions, loaded.disabledConditions);
-        assertTrue(loaded.isConditionEnabled(ExclusionFilter.Reason.SHIFT));
+        assertTrue(loaded.isConditionEnabled(ExclusionFilter.Reason.OVERRUN));
     }
 
     private static ExclusionFilter.Reason check(ExclusionFilter f, Roles roles, AutotuneSettings st, double t, double dfco, double lambda) {
@@ -294,6 +294,44 @@ class AutotuneCoreTest {
         Sample s = new Sample(t, m, roles);
         s.setTarget(1.0);
         return f.check(s, st, null);
+    }
+
+    @Test
+    void rpmAboveTheRangeStopsLearning() {
+        AutotuneSettings st = AutotuneSettings.of(AutotuneSettings.Preset.REFINE);
+        Roles roles = Roles.auto("rpm", "map", "lambda", null, java.util.Arrays.asList("dfcoActive", "TPSValue", "coolant"));
+        assertNull(check(new ExclusionFilter(), roles, st, 10, 0, 1.0), "2500 rpm is inside 400..9000");
+        st.rpmMax = 2000;
+        assertEquals(ExclusionFilter.Reason.RPM_HIGH, check(new ExclusionFilter(), roles, st, 10, 0, 1.0));
+        assertEquals(2000, SettingsStore.fromJson(SettingsStore.toJson(st)).rpmMax);
+    }
+
+    @Test
+    void filtersWindowListsTheConditionsAndThresholds() {
+        SettingsTabs.FiltersTab tab = new SettingsTabs.FiltersTab(s -> {
+        });
+        List<String> texts = new ArrayList<>();
+        collectTexts(tab, texts);
+        for (String want : new String[]{"Cranking / after start", "RPM above range", "Transient", "Overrun",
+            "Mixture out of range", "RPM", "TPS change max %/s", "MAP change max kPa/s", "RPM change max rpm/s"}) {
+            assertTrue(texts.contains(want), want + " in " + texts);
+        }
+        for (String text : texts) {
+            assertFalse(text.contains("Shift") || text.contains("Warm-up"), text);
+        }
+    }
+
+    private static void collectTexts(java.awt.Container c, List<String> out) {
+        for (java.awt.Component k : c.getComponents()) {
+            if (k instanceof javax.swing.JLabel) {
+                out.add(((javax.swing.JLabel) k).getText());
+            } else if (k instanceof javax.swing.AbstractButton) {
+                out.add(((javax.swing.AbstractButton) k).getText());
+            }
+            if (k instanceof java.awt.Container) {
+                collectTexts((java.awt.Container) k, out);
+            }
+        }
     }
 
     @Test
@@ -466,13 +504,13 @@ class AutotuneCoreTest {
     void settingsSurviveJson() throws Exception {
         AutotuneSettings st = AutotuneSettings.of(AutotuneSettings.Preset.ROUGH_IN);
         st.customFilters.add(CustomFilter.parse("rpm > 1500 && tps < 80", CustomFilter.Mode.BLOCK, 1.5));
-        st.holdOffSeconds.put(ExclusionFilter.Reason.SHIFT, 2.5);
+        st.holdOffSeconds.put(ExclusionFilter.Reason.OVERRUN, 2.5);
         String json = SettingsStore.toJson(st).toJSONString();
         AutotuneSettings back = SettingsStore.fromJson((JSONObject) new JSONParser().parse(json));
         assertEquals(AutotuneSettings.Correction.ABSOLUTE, back.correction);
         assertEquals(50, back.maxTotalPercent);
         assertEquals(2, back.customFilters.size());
-        assertEquals(2.5, back.holdOff(ExclusionFilter.Reason.SHIFT));
+        assertEquals(2.5, back.holdOff(ExclusionFilter.Reason.OVERRUN));
     }
 
     @Test

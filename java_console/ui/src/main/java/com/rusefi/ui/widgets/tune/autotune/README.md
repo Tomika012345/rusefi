@@ -35,10 +35,14 @@ Nothing is burned to flash unless you press **Burn to flash…**.
   the groups that have cells) and hints when there are any; Autofill… is in the Table menu. The
   target table is its own Tuning page.
 * **Mapping…**: which output channel plays which role. Saved per firmware signature.
-* **Filters…**: a tick box per condition (unticked: it never stops learning, shown as "off" on the page) with
-  its hold-off; the valid mixture range is one row, in λ or AFR as the tune shows mixture; after a fuel cut learning also waits one lambda delay at that point (dead time + 3 × lag) for the
-  air in the exhaust to pass the sensor, by time, not by lambda, so a far-off table cannot block it; the thresholds, custom filters such as `clt > 60` (require or block, with a
-  hold time) and the INI's own VeAnalyze filters.
+* **Filters…**: one column. *Conditions* in two columns (Engine | Fuelling, Mixture, Filters), each a tick box
+  (unticked: it never stops learning, shown as "off" on the page) and its hold-off in seconds. *Thresholds*: RPM
+  from/to (below: cranking, above: RPM above range), valid mixture from/to in λ or AFR as the tune shows mixture,
+  TPS / MAP / RPM change max (faster: transient) and the overrun TPS and RPM. Then custom filters such as
+  `clt > 60` (require or block, with a hold time), and the INI's own VeAnalyze filters when it has any. After a
+  fuel cut learning also waits one lambda delay at that point (dead time + 3 × lag) for the air in the exhaust to
+  pass the sensor, by time, not by lambda, so a far-off table cannot block it. Warm-up is a custom filter
+  (`clt > 60`, the default); there is no shift condition.
 * **Tuning settings…**: crediting, correction, averaging, strength, authority (step, total, direction, idle and
   high-load regions), smoothing while learning (with a kernel preview), tuned / auto-lock / drift, lean alarm
   and autofill margins. Presets: Safe first drive (default), Rough-in, Refine, Maintain, Custom.
@@ -66,7 +70,10 @@ tooltip shows both counts.
 
 Safety: limits on the step size, the total change and the direction, and limits per region; locked cells never
 change; auto-lock; drift watch (3 visits in a row more than 4 % off in the same direction); a lean alarm that forces
-richer-only changes; undo / revert; sessions saved to `~/.rusEFI/autotune` and offered on reconnect.
+richer-only changes; undo / revert; backups in `~/.rusEFI/autotune`.
+
+Each session starts fresh from the open VE table: learned statistics are not carried over. The mapping, settings and
+delay table are saved per firmware signature and table and load silently on the next session.
 
 ## Lambda delay
 
@@ -94,7 +101,7 @@ set it on the left:
   learning runs or not, and stops when the page is left. Measured times include the RAM write latency.
 
 Until a table is set, the generic formula `a + b / (RPM × load)` with lag applies (a = 30 ms, b = 7400, lag
-80 ms). The table and where it came from are saved with the session.
+80 ms). The table and where it came from carry over to the next session.
 
 ## Autofill
 

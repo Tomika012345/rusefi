@@ -907,7 +907,11 @@ public final class VeAutotunePane extends JPanel {
             session = new AutotuneSession(r, settings, learner, lookup);
             session.setDelayTester(new DelayTester(rpmAxis, loadAxis));
             setupIniFilters();
-            offerSavedSession(saved, values);
+            // the mapping, settings and delay table carry over; learning always starts fresh from the table
+            if (saved != null && saved.delayTable != null) {
+                session.delay().acceptTable(saved.delayTable, saved.delayLag,
+                    saved.delaySource == null ? "Measured table" : saved.delaySource);
+            }
             double[][] targetShown = new double[loadAxis.length][rpmAxis.length];
             for (int i = 0; i < loadAxis.length; i++) {
                 for (int j = 0; j < rpmAxis.length; j++) {
@@ -937,51 +941,6 @@ public final class VeAutotunePane extends JPanel {
             status.setText("VE autotune unavailable — " + ex.getMessage());
         }
         unsubscribe();
-    }
-
-    private void offerSavedSession(SessionStore.Saved saved, double[][] ecuValues) {
-        if (saved == null || saved.state == null || saved.rpmAxis == null || !Arrays.equals(saved.rpmAxis, session.learner().rpmAxis)
-            || !Arrays.equals(saved.loadAxis, session.learner().loadAxis)) {
-            return;
-        }
-        boolean same = true;
-        for (int r = 0; r < ecuValues.length && same; r++) {
-            for (int c = 0; c < ecuValues[0].length; c++) {
-                if (Math.abs(ecuValues[r][c] - saved.learned[r][c]) > tolerance()) {
-                    same = false;
-                    break;
-                }
-            }
-        }
-        String when = new SimpleDateFormat("d MMM HH:mm", Locale.ROOT).format(new Date(saved.savedAt));
-        Object[] options = same
-            ? new Object[]{"Continue session", "Start new"}
-            : new Object[]{"Continue session", "Restore learned table", "Start new"};
-        int choice = JOptionPane.showOptionDialog(this, same
-                ? "Continue the autotune session from " + when + "? Statistics, locks and the delay table are kept."
-                : "The ECU's VE table differs from the session saved " + when + ".\n"
-                + "Continue with the ECU's values, or restore the learned table into ECU RAM?",
-            "VE autotune session", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
-        if (choice < 0 || options[choice].equals("Start new")) {
-            return;
-        }
-        session.learner().importState(saved.state);
-        if (saved.delayTable != null) {
-            session.delay().acceptTable(saved.delayTable, saved.delayLag,
-                saved.delaySource == null ? "Measured table" : saved.delaySource);
-        }
-        if ("Restore learned table".equals(options[choice])) {
-            Map<int[], Double> m = new LinkedHashMap<>();
-            for (int r = 0; r < saved.learned.length; r++) {
-                for (int c = 0; c < saved.learned[0].length; c++) {
-                    m.put(new int[]{r, c}, saved.learned[r][c]);
-                }
-            }
-            session.learner().setValues(now(), "Restore session", m);
-            logLine("Restored the learned table from the session of " + when);
-        } else {
-            logLine("Continued the session of " + when);
-        }
     }
 
     private double number(String expr, ConfigurationImage image, double fallback) {
@@ -1019,6 +978,7 @@ public final class VeAutotunePane extends JPanel {
                 iniFilters.add(new IniFilter(f, panel));
             }
         }
+        panel.setVisible(!iniFilters.isEmpty());
         session.addExtraFilter(s -> {
             for (IniFilter f : iniFilters) {
                 if (!f.passes(s.raw())) {

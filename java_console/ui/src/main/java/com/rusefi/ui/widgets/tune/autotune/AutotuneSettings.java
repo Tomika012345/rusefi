@@ -113,7 +113,8 @@ public final class AutotuneSettings {
     public double leanAlarmSeconds = 0.5;
 
     // exclusion filter
-    public double crankingRpm = 400;
+    public double crankingRpm = 400;   // learning RPM from (below: cranking)
+    public double rpmMax = 9000;       // learning RPM to (above: RPM above range)
     public double lambdaMin = 0.6;
     public double lambdaMax = 1.6;
     public double tpsRateMax = 40;      // %/s
@@ -121,9 +122,6 @@ public final class AutotuneSettings {
     public double rpmRateMax = 1000;    // rpm/s
     public double overrunTpsMax = 1;
     public double overrunRpmMin = 1500;
-    public double shiftRatioChangePercent = 8;
-    public double shiftMinSpeed = 8;
-    public double warmupCltMin = 0;     // 0 = use custom filter instead
     public final Map<ExclusionFilter.Reason, Double> holdOffSeconds = new EnumMap<>(ExclusionFilter.Reason.class);
     public final List<CustomFilter> customFilters = new ArrayList<>();
     /** Conditions switched off in Filters: they never stop learning and start no hold-off. */

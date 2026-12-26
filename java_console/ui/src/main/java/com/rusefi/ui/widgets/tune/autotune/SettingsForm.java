@@ -169,6 +169,37 @@ final class SettingsForm extends JPanel {
         return this;
     }
 
+    /** Two numbers on one row, "from … to …" (double fields). */
+    SettingsForm range(String label, String minField, String maxField, double min, double max, double step, String help) {
+        Field lo = field(minField);
+        Field hi = field(maxField);
+        JSpinner from = new JSpinner(new SpinnerNumberModel(min, min, max, step));
+        JSpinner to = new JSpinner(new SpinnerNumberModel(max, min, max, step));
+        JPanel editor = new JPanel(new FlowLayout(FlowLayout.LEADING, 4, 0));
+        editor.setOpaque(false);
+        editor.add(new JLabel("from"));
+        editor.add(from);
+        editor.add(new JLabel("to"));
+        editor.add(to);
+        for (JSpinner sp : new JSpinner[]{from, to}) {
+            ((JSpinner.DefaultEditor) sp.getEditor()).getTextField().setColumns(6);
+            sp.addChangeListener(e -> changed.run());
+        }
+        row(label, editor, help);
+        bindings.add(new Binding() {
+            public void read(AutotuneSettings s) throws IllegalAccessException {
+                from.setValue(Math.max(min, Math.min(max, lo.getDouble(s))));
+                to.setValue(Math.max(min, Math.min(max, hi.getDouble(s))));
+            }
+
+            public void write(AutotuneSettings s) throws IllegalAccessException {
+                lo.setDouble(s, ((Number) from.getValue()).doubleValue());
+                hi.setDouble(s, ((Number) to.getValue()).doubleValue());
+            }
+        });
+        return this;
+    }
+
     SettingsForm check(String label, String field, String help) {
         Field f = field(field);
         JCheckBox cb = new JCheckBox();

@@ -15,6 +15,7 @@ public final class ExclusionFilter {
         NO_DATA("No live data", 0, AutotunePalette.muted()),
         CRANKING("Cranking / after start", 3, new Color(0x8d6e63)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         WIDEBAND("Wideband not ready", 1, AutotunePalette.muted()),
+        RPM_HIGH("RPM above range", 0.5, new Color(0xba68c8)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         TRIGGER_ERROR("Trigger error", 1, new Color(0xb71c1c)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         FUEL_CUT("Fuel cut", 0.3, new Color(0x5c6bc0)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         LAUNCH("Launch", 1, new Color(0xff7043)), // [tag:fixed_color] status/data colour with the same meaning in every theme
@@ -22,9 +23,7 @@ public final class ExclusionFilter {
         WALL_WETTING("Wall wetting", 0.5, new Color(0xffcc80)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         TRANSIENT("Transient", 0.5, new Color(0xfff176)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         OVERRUN("Overrun", 0.5, new Color(0x4fc3f7)), // [tag:fixed_color] status/data colour with the same meaning in every theme
-        SHIFT("Shift", 1.0, new Color(0xba68c8)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         LAMBDA_RANGE("Mixture out of range", 0.5, new Color(0xe57373)), // [tag:fixed_color] status/data colour with the same meaning in every theme
-        WARMUP("Warm-up", 0, new Color(0x81c784)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         CUSTOM("Custom filter", 0, new Color(0xa1887f)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         INI_FILTER("INI filter", 0, new Color(0xbcaaa4)), // [tag:fixed_color] status/data colour with the same meaning in every theme
         DELAY_STEP("Lambda delay step", 0.2, new Color(0x4db6ac)), // [tag:fixed_color] status/data colour with the same meaning in every theme
@@ -55,8 +54,6 @@ public final class ExclusionFilter {
     private double prevMap = Double.NaN;
     private double prevRpm = Double.NaN;
     private double prevTriggerErrors = Double.NaN;
-    private double prevGear = Double.NaN;
-    private double ratioAverage = Double.NaN;
     private double runningSince = Double.NaN;
     private boolean sawCranking;
     private final double[] customBlockedUntil = new double[64];
@@ -65,7 +62,7 @@ public final class ExclusionFilter {
         blockedUntil = Double.NEGATIVE_INFINITY;
         heldReason = null;
         activeNow.clear();
-        prevTime = prevTps = prevMap = prevRpm = prevTriggerErrors = prevGear = ratioAverage = Double.NaN;
+        prevTime = prevTps = prevMap = prevRpm = prevTriggerErrors = Double.NaN;
         runningSince = Double.NaN;
         sawCranking = false;
         java.util.Arrays.fill(customBlockedUntil, Double.NEGATIVE_INFINITY);
@@ -104,6 +101,10 @@ public final class ExclusionFilter {
                 sawCranking = true;
             } else if (sawCranking && !Double.isFinite(runningSince)) {
                 runningSince = t;
+            }
+            // the learning window is "RPM from crankingRpm to rpmMax"
+            if (rpm > st.rpmMax) {
+                activeNow.add(Reason.RPM_HIGH);
             }
         }
         if (!Double.isFinite(lambda) || lambda < st.lambdaMin) {
@@ -147,32 +148,6 @@ public final class ExclusionFilter {
 
         if (Double.isFinite(tps) && Double.isFinite(rpm) && tps <= st.overrunTpsMax && rpm >= st.overrunRpmMin) {
             activeNow.add(Reason.OVERRUN);
-        }
-
-        // shifts: gear change, or a jump of the RPM/speed ratio (no clutch switch needed)
-        double gear = s.get(Roles.Role.GEAR);
-        if (Double.isFinite(gear) && Double.isFinite(prevGear) && gear != prevGear) {
-            activeNow.add(Reason.SHIFT);
-        }
-        prevGear = gear;
-        double vss = s.get(Roles.Role.VSS);
-        if (Double.isFinite(vss) && vss >= st.shiftMinSpeed && Double.isFinite(rpm) && rpm > 0) {
-            double ratio = rpm / vss;
-            if (Double.isFinite(ratioAverage) && Math.abs(ratio / ratioAverage - 1) * 100 > st.shiftRatioChangePercent) {
-                activeNow.add(Reason.SHIFT);
-                ratioAverage = ratio;
-            } else {
-                ratioAverage = Double.isFinite(ratioAverage) ? ratioAverage * 0.8 + ratio * 0.2 : ratio;
-            }
-        } else {
-            ratioAverage = Double.NaN;
-        }
-
-        if (st.warmupCltMin > 0) {
-            double clt = s.get(Roles.Role.CLT);
-            if (Double.isFinite(clt) && clt < st.warmupCltMin) {
-                activeNow.add(Reason.WARMUP);
-            }
         }
 
         for (int i = 0; i < st.customFilters.size() && i < customBlockedUntil.length; i++) {

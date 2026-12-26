@@ -199,43 +199,82 @@ final class SettingsTabs {
         private Roles roles = new Roles();
         private Set<String> channels = java.util.Collections.emptySet();
 
+        /** Conditions in groups, shown in two columns: engine on the left, the rest on the right. */
+        private static final Object[][] GROUPS = {
+            {"Engine", ExclusionFilter.Reason.CRANKING, ExclusionFilter.Reason.RPM_HIGH, ExclusionFilter.Reason.TRIGGER_ERROR,
+                ExclusionFilter.Reason.LAUNCH, ExclusionFilter.Reason.FUEL_CUT, ExclusionFilter.Reason.OVERRUN},
+            {"Fuelling", ExclusionFilter.Reason.ACCEL_ENRICH, ExclusionFilter.Reason.WALL_WETTING, ExclusionFilter.Reason.TRANSIENT},
+            {"Mixture", ExclusionFilter.Reason.WIDEBAND, ExclusionFilter.Reason.LAMBDA_RANGE},
+            {"Filters", ExclusionFilter.Reason.CUSTOM, ExclusionFilter.Reason.INI_FILTER},
+        };
+
         FiltersTab(Consumer<AutotuneSettings> apply) {
             super(new BorderLayout(6, 6));
-            JPanel holds = new JPanel(new GridLayout(0, 4, 8, 2));
-            holds.setBorder(BorderFactory.createTitledBorder("Conditions: tick to stop learning while one is active; hold-off after it clears (s)"));
-            for (ExclusionFilter.Reason r : ExclusionFilter.Reason.values()) {
-                // no data, pause and delay steps always stop learning
-                if (r == ExclusionFilter.Reason.PAUSED || r == ExclusionFilter.Reason.NO_DATA
-                    || r == ExclusionFilter.Reason.DELAY_STEP) {
-                    continue;
+            JPanel left = new JPanel(new GridBagLayout());
+            JPanel right = new JPanel(new GridBagLayout());
+            int[] leftRow = {0}, rightRow = {0};
+            for (Object[] group : GROUPS) {
+                boolean engine = "Engine".equals(group[0]);
+                JPanel col = engine ? left : right;
+                int[] row = engine ? leftRow : rightRow;
+                GridBagConstraints g = new GridBagConstraints();
+                g.gridy = row[0]++;
+                g.gridx = 0;
+                g.gridwidth = 3;
+                g.anchor = GridBagConstraints.WEST;
+                g.insets = new Insets(g.gridy == 0 ? 0 : 8, 2, 2, 0);
+                JLabel header = new JLabel((String) group[0]);
+                header.setFont(header.getFont().deriveFont(Font.BOLD));
+                col.add(header, g);
+                for (int i = 1; i < group.length; i++) {
+                    ExclusionFilter.Reason r = (ExclusionFilter.Reason) group[i];
+                    JCheckBox on = new JCheckBox(r.label, true);
+                    on.setToolTipText("Unticked: " + r.label.toLowerCase(java.util.Locale.ROOT) + " never stops learning");
+                    JSpinner sp = new JSpinner(new SpinnerNumberModel(0.0, 0.0, 30.0, 0.1));
+                    ((JSpinner.DefaultEditor) sp.getEditor()).getTextField().setColumns(3);
+                    sp.setToolTipText("Hold-off after " + r.label.toLowerCase(java.util.Locale.ROOT) + " clears");
+                    on.addActionListener(e -> sp.setEnabled(on.isSelected()));
+                    enabled.put(r, on);
+                    hold.put(r, sp);
+                    GridBagConstraints c = new GridBagConstraints();
+                    c.gridy = row[0]++;
+                    c.anchor = GridBagConstraints.WEST;
+                    c.insets = new Insets(1, 8, 1, 4);
+                    c.gridx = 0;
+                    c.weightx = 1;
+                    col.add(on, c);
+                    c.weightx = 0;
+                    c.gridx = 1;
+                    col.add(sp, c);
+                    c.gridx = 2;
+                    c.insets = new Insets(1, 0, 1, 2);
+                    col.add(new JLabel("s"), c);
                 }
-                JCheckBox on = new JCheckBox(r.label, true);
-                on.setToolTipText("Unticked: " + r.label.toLowerCase(java.util.Locale.ROOT) + " never stops learning");
-                JSpinner sp = new JSpinner(new SpinnerNumberModel(0.0, 0.0, 30.0, 0.1));
-                on.addActionListener(e -> sp.setEnabled(on.isSelected()));
-                enabled.put(r, on);
-                hold.put(r, sp);
-                holds.add(on);
-                holds.add(sp);
             }
+            for (JPanel col : new JPanel[]{left, right}) {
+                // pushes the rows to the top of each column
+                GridBagConstraints fill = new GridBagConstraints();
+                fill.gridy = 99;
+                fill.weighty = 1;
+                col.add(Box.createGlue(), fill);
+            }
+            JPanel conditions = new JPanel(new GridLayout(1, 2, 24, 0));
+            conditions.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createTitledBorder("Conditions · ticked ones stop learning, plus a hold-off after they clear"),
+                BorderFactory.createEmptyBorder(2, 4, 4, 4)));
+            conditions.add(left);
+            conditions.add(right);
+
             form.section("Thresholds")
-                .number("Cranking below RPM", "crankingRpm", 0, 2000, 10, null)
+                .range("RPM", "crankingRpm", "rpmMax", 0, 20000, 50,
+                    "Below: cranking; above: RPM above range")
                 .mixtureRange("Valid mixture", "lambdaMin", "lambdaMax",
                     "Below: wideband not ready; above: mixture out of range")
-                .number("Transient: TPS faster than %/s", "tpsRateMax", 1, 1000, 1, null)
-                .number("Transient: MAP faster than kPa/s", "mapRateMax", 1, 2000, 1, null)
-                .number("Transient: RPM faster than rpm/s", "rpmRateMax", 10, 20000, 10, null)
+                .number("TPS change max %/s", "tpsRateMax", 1, 1000, 1, "Faster: transient")
+                .number("MAP change max kPa/s", "mapRateMax", 1, 2000, 1, "Faster: transient")
+                .number("RPM change max rpm/s", "rpmRateMax", 10, 20000, 10, "Faster: transient")
                 .number("Overrun: TPS at most %", "overrunTpsMax", 0, 20, 0.5, null)
-                .number("Overrun: RPM from", "overrunRpmMin", 0, 8000, 50, null)
-                .number("Shift: RPM/speed ratio jump %", "shiftRatioChangePercent", 1, 50, 0.5, "Detected from gear or RPM/speed; no clutch switch needed")
-                .number("Shift: only above speed", "shiftMinSpeed", 0, 100, 1, null)
-                .number("Warm-up: coolant below (0 = off)", "warmupCltMin", 0, 120, 1, "Or use a custom filter such as clt > 60");
-            // the on/off switches first, then the thresholds they use
-            JPanel stack = new JPanel(new BorderLayout(0, 6));
-            stack.add(holds, BorderLayout.NORTH);
-            stack.add(form, BorderLayout.CENTER);
-            JPanel left = new JPanel(new BorderLayout());
-            left.add(stack, BorderLayout.NORTH);
+                .number("Overrun: RPM from", "overrunRpmMin", 0, 8000, 50, null);
 
             JTable table = new JTable(customModel);
             table.setFillsViewportHeight(true);
@@ -272,16 +311,22 @@ final class SettingsTabs {
                 }
             });
             iniPanel.setBorder(BorderFactory.createTitledBorder("INI VeAnalyze filters"));
-            JPanel right = new JPanel(new BorderLayout(4, 4));
-            right.add(customPanel, BorderLayout.CENTER);
-            right.add(iniPanel, BorderLayout.SOUTH);
-
-            JScrollPane leftScroll = new JScrollPane(left, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+            iniPanel.setVisible(false); // shown when the INI has filters of its own
+            table.setPreferredScrollableViewportSize(new Dimension(400, table.getRowHeight() * 4));
+            JPanel column = new JPanel();
+            column.setLayout(new BoxLayout(column, BoxLayout.Y_AXIS));
+            for (JComponent c : new JComponent[]{conditions, form, customPanel, iniPanel}) {
+                c.setAlignmentX(LEFT_ALIGNMENT);
+                column.add(c);
+                column.add(Box.createVerticalStrut(6));
+            }
+            JPanel top = new JPanel(new BorderLayout());
+            top.add(column, BorderLayout.NORTH);
+            JScrollPane scroll = new JScrollPane(top, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
                 ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-            leftScroll.getVerticalScrollBar().setUnitIncrement(16);
-            JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, leftScroll, right);
-            split.setResizeWeight(0.7);
-            add(split);
+            scroll.setBorder(BorderFactory.createEmptyBorder());
+            scroll.getVerticalScrollBar().setUnitIncrement(16);
+            add(scroll);
             JButton applyButton = new JButton("Apply");
             JPanel bottom = new JPanel(new FlowLayout(FlowLayout.TRAILING));
             bottom.add(applyButton);

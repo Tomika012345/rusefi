@@ -299,25 +299,27 @@ class VeAutotunePageTest {
         });
     }
 
-    /** The two spinners on the "Valid mixture" row: the first pair after its "from" label. */
+    /** The two spinners on the "Valid mixture" row: the editor next to the label of that name. */
     private static JSpinner[] mixtureSpinners(Container root) {
         java.util.List<JSpinner> found = new java.util.ArrayList<>();
-        collectRangeSpinners(root, found);
+        findMixtureRow(root, found);
         return found.toArray(new JSpinner[0]);
     }
 
-    private static void collectRangeSpinners(Container c, java.util.List<JSpinner> out) {
-        boolean range = false;
-        for (Component k : c.getComponents()) {
-            if (k instanceof JLabel && "from".equals(((JLabel) k).getText())) {
-                range = true;
+    private static void findMixtureRow(Container c, java.util.List<JSpinner> out) {
+        Component[] kids = c.getComponents();
+        for (int i = 0; i < kids.length; i++) {
+            if (kids[i] instanceof JLabel && ((JLabel) kids[i]).getText().startsWith("Valid mixture")
+                && i + 1 < kids.length && kids[i + 1] instanceof Container) {
+                for (Component k : ((Container) kids[i + 1]).getComponents()) {
+                    if (k instanceof JSpinner) {
+                        out.add((JSpinner) k);
+                    }
+                }
+                return;
             }
-        }
-        for (Component k : c.getComponents()) {
-            if (range && k instanceof JSpinner) {
-                out.add((JSpinner) k);
-            } else if (k instanceof Container) {
-                collectRangeSpinners((Container) k, out);
+            if (kids[i] instanceof Container) {
+                findMixtureRow((Container) kids[i], out);
             }
         }
     }
