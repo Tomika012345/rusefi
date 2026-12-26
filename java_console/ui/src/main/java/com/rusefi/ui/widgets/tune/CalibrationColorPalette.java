@@ -12,12 +12,12 @@ import java.awt.Color;
  * theme, dark cells in the dark theme, so a whole table never glares in dark mode. Each cell picks
  * black or white text for its own colour.
  */
-final class CalibrationColorPalette {
+public final class CalibrationColorPalette {
 
     private CalibrationColorPalette() {
     }
 
-    static Color background(double value, double minimum, double maximum) {
+    public static Color background(double value, double minimum, double maximum) {
         Color middle = middle();
         if (maximum <= minimum) {
             return middle;
@@ -110,7 +110,7 @@ final class CalibrationColorPalette {
         return c != null ? c : new Color(lightFallback);
     }
 
-    static Color foreground(Color background) {
+    public static Color foreground(Color background) {
         // Choose the higher contrast text color using linear sRGB luminance.
         double luminance = 0.2126 * linearChannel(background.getRed())
             + 0.7152 * linearChannel(background.getGreen())

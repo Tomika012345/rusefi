@@ -174,10 +174,11 @@ final class SettingsTabs {
             for (int r = 0; r < n; r++) {
                 for (int c = 0; c < n; c++) {
                     double k = (l.value(r, c) - 100) / 50;
-                    g.setColor(VeGridView.heat(Math.max(0, Math.min(1, k))));
+                    Color fill = VeGridView.heat(Math.max(0, Math.min(1, k)));
+                    g.setColor(fill);
                     g.fillRect(c * cell, (n - 1 - r) * cell, cell - 1, cell - 1);
                     if (k > 0.005) {
-                        g.setColor(new Color(0x37474f)); // [tag:fixed_color] status/data colour with the same meaning in every theme
+                        g.setColor(com.rusefi.ui.widgets.tune.CalibrationColorPalette.foreground(fill));
                         g.setFont(getFont().deriveFont(8f));
                         g.drawString(String.format(Locale.ROOT, "%.0f", k * 100), c * cell + 2, (n - 1 - r) * cell + cell - 4);
                     }

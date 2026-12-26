@@ -410,7 +410,9 @@ public final class VeGridView extends JComponent {
                 boolean measured = show == Show.DELAY && delayMeasured != null && delayMeasured[r][c];
                 boolean fitted = show == Show.DELAY && delayPreview != null && !measured;
                 g.setFont(isPreview || fitted ? italic : measured ? bold : font);
-                g.setColor(isPreview ? new Color(0x5e35b1) : new Color(0x263238)); // [tag:fixed_color] status/data colour with the same meaning in every theme
+                // black or white text for the cell's own colour, as in Tuning's table editor
+                g.setColor(isPreview ? new Color(0x5e35b1) // [tag:fixed_color] status/data colour with the same meaning in every theme
+                    : com.rusefi.ui.widgets.tune.CalibrationColorPalette.foreground(fill));
                 int tw = g.getFontMetrics().stringWidth(text);
                 g.drawString(text, x + (w - tw) / 2, y + (h + fm.getAscent()) / 2 - 2);
             }
@@ -464,12 +466,11 @@ public final class VeGridView extends JComponent {
             Math.round(a.getBlue() + (b.getBlue() - a.getBlue()) * k));
     }
 
-    /** Soft pastel heat map: blue, green, yellow, rose. */
+    /**
+     * Value colour for 0..1: the app's table colours (low blue, middle, high orange; light or dark with the theme),
+     * the same as Tuning's table editor.
+     */
     public static Color heat(double t) {
-        t = Math.max(0, Math.min(1, t));
-        Color[] stops = {new Color(0xbfd7f2), new Color(0xc8ebd0), new Color(0xfbeeb8), new Color(0xf6c6c1)}; // [tag:fixed_color] status/data colour with the same meaning in every theme
-        double p = t * (stops.length - 1);
-        int i = Math.min(stops.length - 2, (int) p);
-        return mix(stops[i], stops[i + 1], (float) (p - i));
+        return com.rusefi.ui.widgets.tune.CalibrationColorPalette.background(t, 0, 1);
     }
 }

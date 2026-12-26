@@ -446,6 +446,13 @@ class AutotuneCoreTest {
     }
 
     @Test
+    void delayAndVeGridsUseTheAppsTableColours() {
+        for (double t : new double[]{0, 0.25, 0.5, 0.75, 1}) {
+            assertEquals(com.rusefi.ui.widgets.tune.CalibrationColorPalette.background(t, 0, 1), VeGridView.heat(t));
+        }
+    }
+
+    @Test
     void customFilterRequiresAndHolds() {
         AutotuneSettings st = new AutotuneSettings();
         st.customFilters.clear();

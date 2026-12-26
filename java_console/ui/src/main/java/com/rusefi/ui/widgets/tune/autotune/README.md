@@ -126,6 +126,9 @@ the accepted options on that interval and accepts the result. Switching it on ta
 changing the interval applies at once. While it runs the Autofill… button turns green and counts down to the next
 update ("Autofill ⟳ 1:57"; the tooltip has the interval and the last update). It stops when the session changes.
 
+The lambda delay table (and the smoothing kernel preview) use the app's table colours from
+`CalibrationColorPalette`, light or dark with the theme, with black or white text per cell, like Tuning's editor.
+
 ## Code
 
 `autotune/` holds the engine (no Swing in the core classes): `AutotuneSession`, `VeLearner`, `ExclusionFilter`,
