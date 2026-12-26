@@ -210,39 +210,101 @@ public final class LambdaChart extends JComponent {
     }
 
     /** Condition lights: one small label per filter reason, grey while inactive. */
+    /**
+     * What stops learning right now, and only that: the reason holding learning back (with the names of the
+     * blocking formulas for the filter list, and "hold-off" while one runs), large and tinted in its colour,
+     * then any other conditions that are also active, smaller. While learning: one green line.
+     */
     public static final class Lights extends JPanel {
-        private final java.util.Map<ExclusionFilter.Reason, JLabel> labels = new java.util.EnumMap<>(ExclusionFilter.Reason.class);
+        private final JLabel main = new JLabel();
+        private final JLabel also = new JLabel();
+        private final JPanel strip = new JPanel(new BorderLayout());
+        private Color tint;
+        private String key = "";
 
         public Lights() {
-            super(new GridLayout(0, 2, 6, 0));
-            for (ExclusionFilter.Reason r : ExclusionFilter.Reason.values()) {
-                // delay steps belong to the lambda delay window, which shows its own status
-                if (r == ExclusionFilter.Reason.PAUSED || r == ExclusionFilter.Reason.NO_DATA
-                    || r == ExclusionFilter.Reason.DELAY_STEP) {
-                    continue;
+            super(new BorderLayout(0, 2));
+            setOpaque(false);
+            main.setFont(main.getFont().deriveFont(Font.BOLD, 14f));
+            main.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 6));
+            also.setFont(also.getFont().deriveFont(11f));
+            also.setForeground(AutotunePalette.muted());
+            also.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 4));
+            strip.setOpaque(false);
+            strip.add(main);
+            add(strip, BorderLayout.NORTH);
+            add(also, BorderLayout.CENTER);
+            update(null, java.util.Collections.emptySet(), java.util.Collections.emptyList(), false);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g0) {
+            super.paintComponent(g0);
+            if (tint == null) {
+                return;
+            }
+            // a translucent band in the reason's colour behind the main line, with a solid edge on the left
+            Graphics2D g = (Graphics2D) g0.create();
+            Rectangle r = strip.getBounds();
+            g.setColor(new Color(tint.getRed(), tint.getGreen(), tint.getBlue(), 60)); // [tag:fixed_color] translucent reason colour
+            g.fillRect(r.x, r.y, r.width, r.height);
+            g.setColor(tint);
+            g.fillRect(r.x, r.y, 4, r.height);
+            g.dispose();
+        }
+
+        /**
+         * @param reason   why the last sample was not learned from (null: it was, or nothing ran yet)
+         * @param active   conditions true in the latest sample
+         * @param filters  names of the filter-list formulas that block (or hold off)
+         * @param running  whether the autotuner is learning at all
+         */
+        public void update(ExclusionFilter.Reason reason, Set<ExclusionFilter.Reason> active, List<String> filters, boolean running) {
+            String text;
+            Color colour;
+            List<String> others = new ArrayList<>();
+            if (!running) {
+                text = "Not running";
+                colour = null;
+            } else if (reason == null) {
+                text = "● Learning";
+                colour = new Color(0x2e7d32); // [tag:fixed_color] status/data colour with the same meaning in every theme
+            } else {
+                text = "■ " + label(reason, filters) + (active.contains(reason) ? "" : " · hold-off");
+                colour = reason.colour;
+            }
+            if (running) {
+                for (ExclusionFilter.Reason r : active) {
+                    if (r != reason && r != ExclusionFilter.Reason.PAUSED) {
+                        others.add(label(r, filters));
+                    }
                 }
-                JLabel l = new JLabel("● " + r.label);
-                l.setFont(l.getFont().deriveFont(10f));
-                labels.put(r, l);
-                add(l);
+            }
+            String alsoText = others.isEmpty() ? "" : "also: " + String.join(", ", others);
+            String k = text + "|" + alsoText;
+            if (!k.equals(key)) {
+                key = k;
+                main.setText(text);
+                main.setToolTipText(text);
+                also.setText(alsoText);
+                also.setVisible(!others.isEmpty());
+                tint = colour;
+                main.setForeground(colour == null ? AutotunePalette.muted() : null);
+                revalidate();
+                repaint();
             }
         }
 
-        public void update(Set<ExclusionFilter.Reason> active) {
-            update(active, java.util.Collections.emptySet());
+        private static String label(ExclusionFilter.Reason r, List<String> filters) {
+            return r == ExclusionFilter.Reason.FILTER && !filters.isEmpty() ? "Filter: " + String.join(", ", filters) : r.label;
         }
 
-        /** Conditions switched off in Filters show as "off" and never light up. */
-        public void update(Set<ExclusionFilter.Reason> active, Set<ExclusionFilter.Reason> disabled) {
-            for (java.util.Map.Entry<ExclusionFilter.Reason, JLabel> e : labels.entrySet()) {
-                boolean off = disabled.contains(e.getKey());
-                boolean on = !off && active.contains(e.getKey());
-                String text = (off ? "○ " : "● ") + e.getKey().label + (off ? " (off)" : "");
-                if (!text.equals(e.getValue().getText())) {
-                    e.getValue().setText(text);
-                }
-                e.getValue().setForeground(on ? e.getKey().colour.darker() : AutotunePalette.muted());
-            }
+        String mainTextForTests() {
+            return main.getText();
+        }
+
+        String alsoTextForTests() {
+            return also.getText();
         }
     }
 }

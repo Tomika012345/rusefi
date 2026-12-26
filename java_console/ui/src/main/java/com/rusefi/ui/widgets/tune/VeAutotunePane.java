@@ -445,8 +445,10 @@ public final class VeAutotunePane extends JPanel {
         updateStatus();
         repaintTables();
         chart.repaint();
-        lights.update(session == null ? Collections.emptySet() : session.filter().activeConditions(),
-            settings.disabledConditions);
+        lights.update(session == null ? null : session.lastReason(),
+            session == null ? Collections.emptySet() : session.filter().activeConditions(),
+            session == null ? Collections.emptyList() : session.filter().blockingFilters(),
+            session != null && session.isRunning());
         side.refresh();
     }
 
@@ -1858,7 +1860,7 @@ public final class VeAutotunePane extends JPanel {
 
         SidePanel() {
             setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
-            JPanel cond = box("Learning conditions");
+            JPanel cond = box("What stops learning");
             cond.add(lights);
             add(cond);
             // coverage and the cell counts in one area; Autofill… is in the Table menu

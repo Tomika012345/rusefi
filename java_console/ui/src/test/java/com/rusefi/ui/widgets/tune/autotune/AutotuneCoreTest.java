@@ -463,6 +463,23 @@ class AutotuneCoreTest {
     }
 
     @Test
+    void learningBoxShowsOnlyWhatStopsLearning() {
+        LambdaChart.Lights lights = new LambdaChart.Lights();
+        lights.update(null, Collections.emptySet(), Collections.emptyList(), false);
+        assertEquals("Not running", lights.mainTextForTests());
+        lights.update(null, Collections.emptySet(), Collections.emptyList(), true);
+        assertEquals("● Learning", lights.mainTextForTests());
+        lights.update(ExclusionFilter.Reason.FILTER,
+            java.util.EnumSet.of(ExclusionFilter.Reason.TRANSIENT, ExclusionFilter.Reason.FILTER),
+            java.util.Arrays.asList("Minimum CLT", "RPM"), true);
+        assertEquals("■ Filter: Minimum CLT, RPM", lights.mainTextForTests());
+        assertEquals("also: Transient", lights.alsoTextForTests());
+        lights.update(ExclusionFilter.Reason.FUEL_CUT, Collections.emptySet(), Collections.emptyList(), true);
+        assertEquals("■ Fuel cut · hold-off", lights.mainTextForTests());
+        assertEquals("", lights.alsoTextForTests());
+    }
+
+    @Test
     void customFilterRequiresAndHolds() {
         AutotuneSettings st = new AutotuneSettings();
         st.customFilters.clear();
