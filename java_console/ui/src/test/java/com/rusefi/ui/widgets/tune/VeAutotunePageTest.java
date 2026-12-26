@@ -361,6 +361,51 @@ class VeAutotunePageTest {
         });
     }
 
+    @Test
+    void simulatorLearnsAndMovesTheCursorWithATuneLoaded() throws Throwable {
+        java.io.InputStream is = VeAutotunePageTest.class.getResourceAsStream("/26october.ini");
+        com.opensr5.ini.RawIniFile content = IniFileReaderUtil.read(is, "26october.ini");
+        IniFileModel model = IniFileReaderUtil.readIniFile(content, "26october.ini", new com.opensr5.ini.IniFileMetaInfoImpl(content));
+        java.io.File msq = new java.io.File(VeAutotunePageTest.class.getResource("/26october.msq").toURI());
+        ConfigurationImage tune = com.rusefi.tune.xml.Msq.readTune(msq.getAbsolutePath()).asImage(model);
+        SwingUtilities.invokeAndWait(() -> {
+            UIContext context = new UIContext();
+            context.setOfflineMode(true);
+            context.setIniFileModelForOffline(model);
+            context.fireConfigImageChanged(tune);
+            VeAutotunePane pane = new VeAutotunePane(context);
+            pane.tick();
+            com.rusefi.ui.widgets.tune.autotune.AutotuneSession tuneSession = pane.session;
+            assertNotNull(tuneSession);
+            double[][] start = tuneSession.learner().values();
+
+            button(pane, "Simulator").doClick();
+            assertNotSame(tuneSession, pane.session, "the simulator runs its own session");
+            button(pane, "Start tuning").doClick();
+            int corrections = 0;
+            for (int i = 0; i < 1500; i++) {
+                pane.tick();
+                if (Double.isFinite(pane.session.lastFactor())) {
+                    corrections++;
+                }
+            }
+            assertTrue(corrections > 1000, "VE error has a value while learning: " + corrections);
+            assertTrue(pane.chartForTests().mixtureReadoutForTests().contains("target"), pane.chartForTests().mixtureReadoutForTests());
+            double[][] learned = pane.session.learner().values();
+            int changed = 0;
+            for (int r = 0; r < learned.length; r++) {
+                for (int c = 0; c < learned[0].length; c++) {
+                    if (Math.abs(learned[r][c] - start[r][c]) > 0.05) {
+                        changed++;
+                    }
+                }
+            }
+            assertTrue(changed > 0, "the simulator tunes cells");
+            assertEquals(start[0][0], tuneSession.learner().values()[0][0], 1e-9, "the tune's own session is untouched");
+            assertNotNull(pane.simViewForTests().liveCell(), "the blue cursor follows the simulated rpm and load");
+        });
+    }
+
     private static AbstractButton button(Container c, String text) {
         for (Component k : c.getComponents()) {
             if (k instanceof AbstractButton && text.equals(((AbstractButton) k).getText())) {

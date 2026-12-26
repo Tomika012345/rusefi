@@ -1112,38 +1112,51 @@ public final class VeAutotunePane extends JPanel {
 
     // ------------------------------------------------------------------ demo
 
+    /**
+     * The simulator always runs a session of its own: the open table's axes and VE (or a generic 16×16 table
+     * with a flat VE of 60 without one), a target of λ 1.00 as the simulated engine runs, and the simulator's
+     * channels. The tune's session is not touched; it starts again from the tune when the simulator stops.
+     */
     private void startDemo() {
-        if (session == null) {
-            // no tune: a generic 16×16 table with a flat VE of 60
-            double[] rpm = new double[16], load = new double[16];
+        double[] rpm;
+        double[] load;
+        double[][] startVe;
+        AutotuneSettings s;
+        if (session != null) {
+            VeLearner tuned = session.learner();
+            rpm = tuned.rpmAxis.clone();
+            load = tuned.loadAxis.clone();
+            startVe = tuned.values();
+            s = settings.copy();
+        } else {
+            rpm = new double[16];
+            load = new double[16];
             for (int i = 0; i < 16; i++) {
                 rpm[i] = 800 + i * 400;
                 load[i] = 20 + i * 6;
             }
-            AutotuneSettings s = AutotuneSettings.of(AutotuneSettings.Preset.ROUGH_IN);
-            settings = s;
-            VeLearner l = new VeLearner(rpm, load, com.rusefi.ui.widgets.tune.autotune.Grids.filled(16, 16, 60), 0, 200, s);
-            roles = Roles.auto(EngineSimulator.RPM, EngineSimulator.MAP, EngineSimulator.LAMBDA, null,
-                Arrays.asList(EngineSimulator.TPS, EngineSimulator.CLT, EngineSimulator.VSS, EngineSimulator.DFCO,
-                    EngineSimulator.PW, EngineSimulator.VBATT, EngineSimulator.IAT));
-            session = new AutotuneSession(roles, s, l, x -> 1.0);
-            session.setDelayTester(new DelayTester(rpm, load));
-            setGridSession(session, com.rusefi.ui.widgets.tune.autotune.Grids.filled(16, 16, 1.0));
-            chart.setSession(session);
-            settingsTabs.load(s, roles, new HashSet<>(roles.all().values()));
-            veGrid = null;
-            configuring = true;
-            presetBox.setSelectedItem(s.preset);
-            configuring = false;
+            startVe = com.rusefi.ui.widgets.tune.autotune.Grids.filled(16, 16, 60);
+            s = AutotuneSettings.of(AutotuneSettings.Preset.ROUGH_IN);
         }
-        VeLearner l = session.learner();
-        simulator = new EngineSimulator(l.rpmAxis, l.loadAxis, EngineSimulator.naShape(l.rpmAxis, l.loadAxis), 7);
-        Roles simRoles = Roles.auto(EngineSimulator.RPM, EngineSimulator.MAP, EngineSimulator.LAMBDA, null,
+        s.tuneMode = AutotuneSettings.TuneMode.VE;
+        settings = s;
+        delayTuning = false;
+        VeLearner l = new VeLearner(rpm, load, startVe, 0, 200, s);
+        roles = Roles.auto(EngineSimulator.RPM, EngineSimulator.MAP, EngineSimulator.LAMBDA, null,
             Arrays.asList(EngineSimulator.TPS, EngineSimulator.CLT, EngineSimulator.VSS, EngineSimulator.DFCO,
                 EngineSimulator.PW, EngineSimulator.VBATT, EngineSimulator.IAT));
-        roles.all().clear();
-        roles.all().putAll(simRoles.all());
         roles.setLambdaAfr(false, 14.7);
+        session = new AutotuneSession(roles, s, l, x -> 1.0);
+        session.setDelayTester(new DelayTester(rpm, load));
+        setGridSession(session, com.rusefi.ui.widgets.tune.autotune.Grids.filled(load.length, rpm.length, 1.0));
+        chart.setSession(session);
+        settingsTabs.load(s, roles, new HashSet<>(roles.all().values()));
+        configuring = true;
+        presetBox.setSelectedItem(s.preset);
+        configuring = false;
+        delayResultsSeen = 0;
+        delayCoverage = 0;
+        simulator = new EngineSimulator(rpm, load, EngineSimulator.naShape(rpm, load), 7);
         unsubscribe();
         start.setEnabled(true);
         showSimulatorTable();
@@ -1185,6 +1198,10 @@ public final class VeAutotunePane extends JPanel {
             simulator.newRoute(System.nanoTime());
         }
         refreshSimulatorTable();
+        if (simView != null && lastFrame != null) {
+            simView.showLivePoint(lastFrame.getOrDefault(EngineSimulator.RPM, Double.NaN),
+                lastFrame.getOrDefault(EngineSimulator.MAP, Double.NaN));
+        }
         updateCards();
         settingsTabs.live(lastFrame);
         periodic();
@@ -1923,6 +1940,8 @@ public final class VeAutotunePane extends JPanel {
                     hints.add(l);
                 }
                 revalidate();
+                // groups come and go: repaint, or a removed count stays on screen
+                repaint();
             }
         }
 

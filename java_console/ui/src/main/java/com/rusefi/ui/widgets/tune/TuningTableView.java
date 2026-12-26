@@ -2921,6 +2921,19 @@ public class TuningTableView {
         this.cellMenu = cellMenu;
     }
 
+    /**
+     * The live operating point from a source other than the ECU's output channels (the autotuner's
+     * simulator): x on the table's X axis, y on its Y axis, whatever orientation the grid shows. It goes
+     * stale like channel data when no new point follows.
+     */
+    public void showLivePoint(double x, double y) {
+        if (flipAxes) {
+            live.setValues(y, x);
+        } else {
+            live.setValues(x, y);
+        }
+    }
+
     /** Repaints the grid, e.g. after the state a {@link CellDecorator} draws changed. */
     public void repaintCells() {
         table.repaint();

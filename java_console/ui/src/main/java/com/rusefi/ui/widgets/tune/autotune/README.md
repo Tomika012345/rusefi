@@ -16,7 +16,9 @@ colours. Pointing at a group in the cell counts (no data, learning, tuned, locke
 in the table. Locked cells
 have a blue frame (a corner tab in narrow cells), drifting cells an orange frame; a cell's tooltip shows its
 statistics. The
-simulator's table shows in the same editor, from a one-table INI kept in memory (`SimulatorVeTable`).
+simulator's table shows in the same editor, from a one-table INI kept in memory (`SimulatorVeTable`), with
+the blue cursor at the simulated rpm and load. The simulator runs a session of its own (the open table's axes
+and VE, target λ 1.00); the tune's session is not touched.
 
 Learned values go to ECU RAM through Tuning's working tune, so Tuning's write mode, undo and autosave apply.
 Nothing is burned to flash unless you press **Burn to flash…**.
