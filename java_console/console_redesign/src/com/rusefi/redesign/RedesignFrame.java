@@ -13,6 +13,7 @@ import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.net.URI;
+import java.util.prefs.Preferences;
 
 /**
  * [tag:console_redesign] The redesigned main window. It runs on the stock console's
@@ -27,7 +28,8 @@ final class RedesignFrame extends JFrame {
     private final UIContext context;
     private final Window classic;
     private final LiveData data = new LiveData();
-    private final DashboardPage dashboard = new DashboardPage(data);
+    private final DashboardPage dashboard;
+    private final NavTree nav;
     private final CardLayout cards = new CardLayout();
     private final JPanel content = new JPanel(cards);
     private final TabStrip tabs = new TabStrip(this::showPage);
@@ -40,9 +42,18 @@ final class RedesignFrame extends JFrame {
     private boolean demo;
 
     RedesignFrame(UIContext context, Window classic) {
+        this(context, classic, Preferences.userRoot().node("rusefi/redesign"));
+    }
+
+    RedesignFrame(UIContext context, Window classic, Preferences prefs) {
         super(TITLE);
         this.context = context;
         this.classic = classic;
+        dashboard = new DashboardPage(data, prefs);
+        nav = new NavTree(PAGES, this::showPage, name -> {
+            showPage("Dashboard");
+            dashboard.placeGauge(name);
+        });
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(Rd.BG);
@@ -62,7 +73,10 @@ final class RedesignFrame extends JFrame {
                 }
             });
         }
-        root.add(content, BorderLayout.CENTER);
+        JPanel body = Rd.panel(new BorderLayout());
+        body.add(nav, BorderLayout.WEST);
+        body.add(content, BorderLayout.CENTER);
+        root.add(body, BorderLayout.CENTER);
         root.add(statusBar(), BorderLayout.SOUTH);
         setContentPane(root);
         showPage("Dashboard");
@@ -96,6 +110,10 @@ final class RedesignFrame extends JFrame {
         return data;
     }
 
+    NavTree navForTests() {
+        return nav;
+    }
+
     DashboardPage dashboardForTests() {
         return dashboard;
     }
@@ -107,6 +125,7 @@ final class RedesignFrame extends JFrame {
     private void showPage(String page) {
         cards.show(content, page);
         tabs.select(page);
+        nav.selectPage(page);
     }
 
     private void syncModel() {
@@ -116,6 +135,7 @@ final class RedesignFrame extends JFrame {
             shownIni = ini;
             shownImage = image;
             dashboard.setModel(ini, image);
+            nav.setModel(ini);
             board = ini == null ? "no INI" : ini.getSignature();
         } else if (image != shownImage) {
             shownImage = image;

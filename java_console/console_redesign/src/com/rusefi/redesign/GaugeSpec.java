@@ -30,10 +30,12 @@ final class GaugeSpec {
         this.units = units;
         this.min = min;
         this.max = max > min ? max : min + 1;
-        this.lowDanger = lowDanger;
-        this.lowWarning = lowWarning;
-        this.highWarning = highWarning;
-        this.highDanger = highDanger;
+        // INI gauges often repeat min/max as their limits ("10,20, 10,20, 10,20"); limits out of order mean none
+        boolean ordered = lowDanger <= lowWarning && lowWarning <= highWarning && highWarning <= highDanger;
+        this.lowDanger = ordered ? lowDanger : min;
+        this.lowWarning = ordered ? lowWarning : min;
+        this.highWarning = ordered ? highWarning : this.max;
+        this.highDanger = ordered ? highDanger : this.max;
         this.decimals = decimals;
     }
 

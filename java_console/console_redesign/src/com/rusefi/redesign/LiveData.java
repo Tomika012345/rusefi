@@ -11,13 +11,11 @@ import java.util.function.Function;
 
 /**
  * Live output channels for the redesigned window. Channels are read from the stock connection
- * (SensorCentral) on the connection thread, handed to the EDT, and sampled at a fixed {@link #RATE_HZ} so
- * every graph shares one time base. Only the channels the window shows are requested.
+ * (SensorCentral) on the connection thread and handed to the EDT, where the window redraws at a fixed
+ * {@link #RATE_HZ}. Only the channels the window shows are requested.
  */
 final class LiveData {
-    static final int RATE_HZ = 40;
-    static final int HISTORY_SECONDS = 15;
-    static final int HISTORY = RATE_HZ * HISTORY_SECONDS;
+    static final int RATE_HZ = 30;
 
     /** Where values come from: the stock connection, or a demo engine. Called off the EDT for the connection. */
     interface Source {
@@ -26,15 +24,12 @@ final class LiveData {
 
     private final Set<String> wanted = new LinkedHashSet<>();
     private final Map<String, Double> current = new HashMap<>();
-    private final Map<String, double[]> history = new HashMap<>();
     private final List<Runnable> listeners = new ArrayList<>();
     private final AtomicReference<Map<String, Double>> pending = new AtomicReference<>();
     private final AtomicInteger responses = new AtomicInteger();
     private final Timer timer;
-    private int head;
     private long hzWindowStart = System.currentTimeMillis();
     private double responseHz;
-    private boolean paused;
 
     private Source demo;
     private SensorCentral.ResponseListenerToken token;
@@ -63,7 +58,6 @@ final class LiveData {
     void want(String... channels) {
         for (String channel : channels) {
             if (channel != null && !channel.isEmpty() && wanted.add(channel)) {
-                history.put(channel, filled(new double[HISTORY]));
                 subscriptionDirty = true;
             }
         }
@@ -86,30 +80,8 @@ final class LiveData {
         return Collections.unmodifiableMap(current);
     }
 
-    /** The last {@link #HISTORY} samples of a channel, oldest first. */
-    double[] history(String channel) {
-        double[] ring = history.get(channel);
-        double[] out = new double[HISTORY];
-        if (ring == null) {
-            return filled(out);
-        }
-        for (int i = 0; i < HISTORY; i++) {
-            out[i] = ring[(head + i) % HISTORY];
-        }
-        return out;
-    }
-
     double responseHz() {
         return responseHz;
-    }
-
-    boolean isPaused() {
-        return paused;
-    }
-
-    void setPaused(boolean paused) {
-        this.paused = paused;
-        fire();
     }
 
     void tickForTests() {
@@ -133,12 +105,6 @@ final class LiveData {
         if (now - hzWindowStart >= 1000) {
             responseHz = responses.getAndSet(0) * 1000.0 / (now - hzWindowStart);
             hzWindowStart = now;
-        }
-        if (!paused) {
-            for (String channel : wanted) {
-                history.get(channel)[head] = value(channel);
-            }
-            head = (head + 1) % HISTORY;
         }
         fire();
     }
@@ -173,11 +139,6 @@ final class LiveData {
             token.remove();
             token = null;
         }
-    }
-
-    private static double[] filled(double[] a) {
-        Arrays.fill(a, Double.NaN);
-        return a;
     }
 
     /** For a demo: applies a function per channel. */

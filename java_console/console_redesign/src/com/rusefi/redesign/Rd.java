@@ -133,6 +133,17 @@ final class Rd {
         return s.replaceAll("0+$", "").replaceAll("\\.$", "");
     }
 
+    /** A round 1, 2, 2.5 or 5 × 10ⁿ step near raw, for scale labels. */
+    static double niceStep(double raw) {
+        if (raw <= 0 || Double.isNaN(raw)) {
+            return 1;
+        }
+        double p = Math.pow(10, Math.floor(Math.log10(raw)));
+        double f = raw / p;
+        double nice = f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10;
+        return nice * p;
+    }
+
     static String fit(String text, FontMetrics fm, double width) {
         if (text == null) {
             return "";
