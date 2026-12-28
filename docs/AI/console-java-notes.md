@@ -712,6 +712,14 @@ small overlay classes, and compiles against the stock jar only. The stock consol
 its manifest starts `com.rusefi.Launcher` with `Class-Path: rusefi_console.jar`. Keep the autotuner's code free of
 other non-stock console APIs, or add them to the overlay's renames or bridges.
 
+[tag:console_redesign] `java_console/console_redesign/` is a redesigned main window shipped as an add-on jar
+(`build_redesign.sh`, compiled against a stock jar only, Java 8). The stock console's `ConsoleTabProvider` hook
+creates its **New UI** tab after connecting, and the tab opens `RedesignFrame` on that `UIContext`; the classic
+window stays open for pages not rebuilt yet. The look is a fixed palette in `Rd` (`[tag:fixed_color]`), not the
+console theme. `LiveData` subscribes only the channels the window shows and samples them on the EDT at a fixed
+40 Hz, so every graph shares one time base. Gauges, status chips and value units come from the INI's gauge and
+front-page definitions. Use only public stock APIs here: the add-on must load into any stock console.
+
 [tag:front_rear_cylinders] Front / rear mode (two cylinders on two `cylinderBankSelect` banks, one active
 `veAnalyzeMap` per bank; a map's bank is the trailing number of its lambda channel) keeps one
 `VeAutotunePane.Cylinder` per table. The shown cylinder lives in the pane's fields (`show` swaps them, `capture`

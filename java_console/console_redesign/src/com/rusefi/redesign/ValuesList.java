@@ -1,0 +1,74 @@
+package com.rusefi.redesign;
+
+import javax.swing.*;
+import java.awt.*;
+import java.util.ArrayList;
+import java.util.List;
+
+/** The design's VALUES list: name (link blue), live value and unit for a set of gauges. */
+final class ValuesList extends JComponent {
+    private static final int ROW = 20;
+    private static final int HEADER = 22;
+
+    private final LiveData data;
+    private final List<GaugeSpec> rows = new ArrayList<>();
+
+    ValuesList(LiveData data) {
+        this.data = data;
+        setOpaque(true);
+        setBackground(Rd.PANEL);
+        data.addListener(this::repaint);
+    }
+
+    void setRows(List<GaugeSpec> specs) {
+        rows.clear();
+        rows.addAll(specs);
+        for (GaugeSpec s : specs) {
+            data.want(s.channel);
+        }
+        revalidate();
+        repaint();
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+        return new Dimension(300, HEADER + rows.size() * ROW + 6);
+    }
+
+    @Override
+    public Dimension getMinimumSize() {
+        return getPreferredSize();
+    }
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+        Graphics2D g = (Graphics2D) graphics.create();
+        Rd.antialias(g);
+        int w = getWidth();
+        g.setColor(Rd.PANEL);
+        g.fillRect(0, 0, w, getHeight());
+        int valueX = w - 122, unitX = w - 50;
+        g.setFont(Rd.ui(11.5f));
+        FontMetrics fm = g.getFontMetrics();
+        g.setColor(Rd.MUTED);
+        int y = fm.getAscent() + 3;
+        g.drawString("Name", 8, y);
+        g.drawString("Value", valueX, y);
+        g.drawString("Unit", unitX, y);
+        g.setFont(Rd.ui(12.5f));
+        fm = g.getFontMetrics();
+        for (int i = 0; i < rows.size(); i++) {
+            GaugeSpec s = rows.get(i);
+            int base = HEADER + i * ROW + fm.getAscent();
+            g.setColor(Rd.LINK);
+            g.drawString(RoundGauge.fit(s.shortTitle, fm, valueX - 16), 8, base);
+            double v = data.value(s.channel);
+            int zone = s.zone(v);
+            g.setColor(zone == 2 ? Rd.RED_BRIGHT : zone == 1 ? Rd.AMBER : Rd.TEXT);
+            g.drawString(Rd.format(v, s.decimals), valueX, base);
+            g.setColor(Rd.TEXT_2);
+            g.drawString(RoundGauge.fit(s.units, fm, w - unitX - 4), unitX, base);
+        }
+        g.dispose();
+    }
+}
