@@ -29,7 +29,9 @@ final class RedesignFrame extends JFrame {
     private final Window classic;
     private final LiveData data = new LiveData();
     private final DashboardPage dashboard;
-    private final NavTree nav;
+    private final SettingsTree nav;
+    private final TuningPage tuning;
+    private final StockControls stock;
     private final CardLayout cards = new CardLayout();
     private final JPanel content = new JPanel(cards);
     private final TabStrip tabs = new TabStrip(this::showPage);
@@ -50,9 +52,11 @@ final class RedesignFrame extends JFrame {
         this.context = context;
         this.classic = classic;
         dashboard = new DashboardPage(data, prefs);
-        nav = new NavTree(PAGES, this::showPage, name -> {
-            showPage("Dashboard");
-            dashboard.placeGauge(name);
+        tuning = new TuningPage(context);
+        stock = new StockControls(this);
+        nav = new SettingsTree((key, name) -> {
+            showPage("Tuning");
+            tuning.open(key, name);
         });
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         JPanel root = new JPanel(new BorderLayout());
@@ -62,7 +66,7 @@ final class RedesignFrame extends JFrame {
         content.setBackground(Rd.BG);
         for (int i = 0; i < PAGES.length; i++) {
             String page = PAGES[i];
-            content.add("Dashboard".equals(page) ? dashboard : placeholder(page), page);
+            content.add("Dashboard".equals(page) ? dashboard : "Tuning".equals(page) ? tuning : placeholder(page), page);
             tabs.addTab(page);
             KeyStroke key = KeyStroke.getKeyStroke(KeyEvent.VK_F1 + i, 0);
             root.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(key, "page" + i);
@@ -86,12 +90,15 @@ final class RedesignFrame extends JFrame {
         sync = new Timer(250, e -> syncModel());
         sync.start();
         data.start();
+        stock.start();
         syncModel();
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosed(WindowEvent e) {
                 sync.stop();
                 data.stop();
+                stock.stop();
+                tuning.dispose();
                 dashboard.messages().detach();
             }
         });
@@ -110,8 +117,12 @@ final class RedesignFrame extends JFrame {
         return data;
     }
 
-    NavTree navForTests() {
+    SettingsTree navForTests() {
         return nav;
+    }
+
+    TuningPage tuningForTests() {
+        return tuning;
     }
 
     DashboardPage dashboardForTests() {
@@ -125,7 +136,6 @@ final class RedesignFrame extends JFrame {
     private void showPage(String page) {
         cards.show(content, page);
         tabs.select(page);
-        nav.selectPage(page);
     }
 
     private void syncModel() {
@@ -135,11 +145,12 @@ final class RedesignFrame extends JFrame {
             shownIni = ini;
             shownImage = image;
             dashboard.setModel(ini, image);
-            nav.setModel(ini);
+            nav.setModel(ini, image);
             board = ini == null ? "no INI" : ini.getSignature();
         } else if (image != shownImage) {
             shownImage = image;
             dashboard.setImage(image);
+            nav.setImage(image);
         }
     }
 
@@ -186,12 +197,10 @@ final class RedesignFrame extends JFrame {
         tabRow.setBorder(BorderFactory.createCompoundBorder(Rd.line(0, 0, 1, 0), BorderFactory.createEmptyBorder(2, 4, 0, 6)));
         tabRow.add(tabs, BorderLayout.WEST);
         JPanel tools = Rd.panel(new FlowLayout(FlowLayout.RIGHT, 2, 4));
-        for (String[] b : new String[][]{{"Undo", "Undo"}, {"Redo", "Redo"}, {"Write", "Write to ECU"},
-            {"Burn", "Burn to flash"}, {"Log", "Start data log"}}) {
-            FlatButton button = new FlatButton(b[0], b[1] + " (on the Tuning page, coming next)");
-            button.setEnabled(false);
-            tools.add(button);
-        }
+        tools.add(stock.button("Undo", StockControls.UNDO, "Take back the last tune change"));
+        tools.add(stock.button("Redo", StockControls.REDO, "Put back the last undone tune change"));
+        tools.add(stock.button("Write", StockControls.WRITE, "Send the changed values to ECU RAM"));
+        tools.add(stock.button("Burn", StockControls.BURN, "Save the tune to persistent ECU memory"));
         FlatButton full = new FlatButton("Full screen", "Full screen");
         full.addActionListener(e -> toggleFullScreen());
         tools.add(full);

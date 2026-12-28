@@ -15,8 +15,9 @@ The window is flat and dark: a sans-serif font for labels, a monospaced one for 
 only where it means something. Blue marks the current page and gauge values, green things that are on,
 amber warnings and red alarms. F1–F8 switch pages.
 
-A navigation tree runs down the left: the window's pages, then every gauge the INI defines, by
-category, with a search box. Clicking a page opens it; clicking a gauge puts it on the Dashboard.
+The tuning navigation runs down the left: the INI's menus (Setup, Fuel, Ignition, Cranking, Idle and so
+on) with their groups and pages, and a search box. Clicking a page opens it on the Tuning page. Pages
+the current settings do not use are dim; pages the INI hides for this tune are left out.
 
 Start the console with the launcher. It opens the usual start-up window: choose a port and connect.
 Once the console connects, the new window opens. The classic console stays open behind it, and it has
@@ -31,11 +32,22 @@ To go back to the stock console, start it the usual way, without the launcher.
 | Page | State |
 |---|---|
 | Dashboard | Done: a 6 × 4 grid of classic gauges, status, live values and ECU messages |
-| Tuning | Placeholder; use the classic console for now |
+| Tuning | Done: the page picked in the tree, in the stock settings editor |
 | Log viewer, Knock analyzer, Lua scripting, Engine sniffer, Messages, Device | Placeholder; use the classic console for now |
 
 Each placeholder page has a button that brings the classic console to the front. **Window → Classic
 console** does the same.
+
+## Tuning
+
+A page opens in the console's own settings editor, with its fields, tables and curves. Each edit goes
+into the classic console's working tune, the same way the classic Tuning tab's edits do, so writing to
+the ECU, undo, autosave and unburned-change marks work as there. Only the values the page changed are
+copied, so changes made elsewhere in the meantime are kept.
+
+**Undo**, **Redo**, **Write** and **Burn** at the top right are the classic Tuning tab's own buttons:
+they run its handlers and are enabled exactly when its buttons are. The classic tab builds its toolbar
+on first use, which the first edit also does; until then they are disabled.
 
 ## Where the Dashboard's data comes from
 
@@ -44,10 +56,9 @@ console** does the same.
   bands mark the warning and danger zones, and the readout turns amber or red in them. Gauges whose
   INI limits are out of order (many repeat min/max) show no zones. Timing gauges with a ±100° INI
   range show −10…50°.
-- **Choosing gauges.** Click a slot to select it, then click a gauge in the tree: it goes into that
-  slot and the next slot is selected, so you can fill the dashboard gauge after gauge. With no slot
-  selected, a gauge goes into the first empty slot. Right-click a slot to remove its gauge or reset
-  the dashboard to the defaults. The layout is remembered between runs.
+- **Choosing gauges.** Click an empty slot, or double-click a gauge, to choose a gauge from every gauge
+  the INI defines, grouped by category, with a search box. Right-click a slot to choose, remove its
+  gauge or reset the dashboard to the defaults. The layout is remembered between runs.
 - **Status.** These are the INI's front-page indicators. Tune values come from the current tune and
   live values from the ECU. An indicator that is on shows green, information blue, a warning amber
   and an error red. Indicators with an empty label are hidden.

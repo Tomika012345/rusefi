@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.prefs.Preferences;
 
 /**
- * The Dashboard page: a grid of classic gauges filled from the navigation tree, and a side column with
+ * The Dashboard page: a grid of classic gauges the user chooses from the INI, and a side column with
  * status, live values and ECU messages.
  */
 final class DashboardPage extends JPanel {
@@ -95,10 +95,6 @@ final class DashboardPage extends JPanel {
 
     void setImage(ConfigurationImage image) {
         status.setImage(image);
-    }
-
-    void placeGauge(String name) {
-        grid.place(name);
     }
 
     void refresh() {

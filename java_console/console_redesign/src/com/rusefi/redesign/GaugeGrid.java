@@ -13,10 +13,9 @@ import java.util.List;
 import java.util.prefs.Preferences;
 
 /**
- * The dashboard's grid of classic gauges. A slot is selected by clicking it; a gauge picked in the
- * navigation tree goes into the selected slot (or the first empty one) and the selection moves on, so a
- * dashboard fills by clicking gauges one after another. Right-click a slot to empty it or reset the layout.
- * The layout is kept per user between runs.
+ * The dashboard's grid of classic gauges. Click an empty slot, or double-click a gauge, to choose a gauge
+ * for it from the INI's list; right-click a slot to choose, remove or reset. The layout is kept per user
+ * between runs.
  */
 final class GaugeGrid extends JPanel {
     static final int COLUMNS = 6;
@@ -59,7 +58,6 @@ final class GaugeGrid extends JPanel {
     private final Map<String, String> shortTitles = new HashMap<>();
     private IniFileModel ini;
     private ConfigurationImage image;
-    private int selected = -1;
 
     GaugeGrid(LiveData data, Preferences prefs) {
         super(new GridLayout(ROWS, COLUMNS, 0, 0));
@@ -93,18 +91,10 @@ final class GaugeGrid extends JPanel {
         rebuild();
     }
 
-    /** Puts a gauge into the selected slot, or the first empty one, and selects the next slot. */
-    void place(String gaugeName) {
-        int target = selected;
-        if (target < 0) {
-            target = firstEmpty();
-        }
-        if (target < 0) {
-            target = 0;
-        }
-        names[target] = gaugeName;
-        slots[target].rebuild();
-        select((target + 1) % SLOTS);
+    /** Puts a gauge into a slot. */
+    void place(int index, String gaugeName) {
+        names[index] = gaugeName;
+        slots[index].rebuild();
         save();
     }
 
@@ -116,10 +106,6 @@ final class GaugeGrid extends JPanel {
 
     String[] namesForTests() {
         return names.clone();
-    }
-
-    void selectForTests(int index) {
-        select(index);
     }
 
     private void fillDefaults() {
@@ -152,24 +138,11 @@ final class GaugeGrid extends JPanel {
         }
     }
 
-    private int firstEmpty() {
-        for (int i = 0; i < SLOTS; i++) {
-            if (names[i] == null) {
-                return i;
-            }
+    private void choose(int index) {
+        if (ini == null) {
+            return;
         }
-        return -1;
-    }
-
-    private void select(int index) {
-        int old = selected;
-        selected = index;
-        if (old >= 0) {
-            slots[old].repaint();
-        }
-        if (index >= 0) {
-            slots[index].repaint();
-        }
+        new GaugePicker(SwingUtilities.getWindowAncestor(this), ini, name -> place(index, name)).setVisible(true);
     }
 
     private void save() {
@@ -216,8 +189,13 @@ final class GaugeGrid extends JPanel {
                 public void mousePressed(MouseEvent e) {
                     if (SwingUtilities.isRightMouseButton(e) || e.isPopupTrigger()) {
                         menu(e);
-                    } else {
-                        select(selected == index ? -1 : index);
+                    }
+                }
+
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    if (SwingUtilities.isLeftMouseButton(e) && (gauge == null || e.getClickCount() == 2)) {
+                        choose(index);
                     }
                 }
 
@@ -229,7 +207,7 @@ final class GaugeGrid extends JPanel {
                 }
             };
             addMouseListener(mouse);
-            setToolTipText("Click to select, then pick a gauge in the tree. Right-click for more.");
+            setToolTipText("Click to choose a gauge");
         }
 
         void rebuild() {
@@ -240,7 +218,7 @@ final class GaugeGrid extends JPanel {
                 data.want(spec.channel);
                 // clicks on the gauge reach the slot
                 gauge.addMouseListener(mouse);
-                gauge.setToolTipText(spec.title + " (" + spec.channel + ")");
+                gauge.setToolTipText(spec.title + " (" + spec.channel + "). Double-click to change, right-click for more.");
                 add(gauge, BorderLayout.CENTER);
             }
             revalidate();
@@ -254,8 +232,10 @@ final class GaugeGrid extends JPanel {
         }
 
         private void menu(MouseEvent e) {
-            select(index);
             JPopupMenu popup = new JPopupMenu();
+            JMenuItem pick = new JMenuItem("Choose gauge…");
+            pick.addActionListener(a -> choose(index));
+            popup.add(pick);
             JMenuItem clear = new JMenuItem("Remove gauge");
             clear.setEnabled(names[index] != null);
             clear.addActionListener(a -> {
@@ -275,18 +255,6 @@ final class GaugeGrid extends JPanel {
         }
 
         @Override
-        protected void paintChildren(Graphics g) {
-            super.paintChildren(g);
-            if (selected == index) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setColor(Rd.ACCENT);
-                g2.setStroke(new BasicStroke(2f));
-                g2.drawRoundRect(2, 2, getWidth() - 5, getHeight() - 5, 8, 8);
-                g2.dispose();
-            }
-        }
-
-        @Override
         protected void paintComponent(Graphics graphics) {
             super.paintComponent(graphics);
             if (names[index] == null || gauge == null) {
@@ -297,7 +265,7 @@ final class GaugeGrid extends JPanel {
                 g.drawRoundRect(8, 8, getWidth() - 17, getHeight() - 17, 8, 8);
                 g.setFont(Rd.ui(11.5f));
                 FontMetrics fm = g.getFontMetrics();
-                String text = names[index] == null ? "empty" : names[index] + " not in this INI";
+                String text = names[index] == null ? "+ add gauge" : names[index] + " not in this INI";
                 g.setColor(Rd.DISABLED);
                 g.drawString(Rd.fit(text, fm, getWidth() - 24), (getWidth() - Math.min(fm.stringWidth(text), getWidth() - 24)) / 2, getHeight() / 2);
                 g.dispose();
