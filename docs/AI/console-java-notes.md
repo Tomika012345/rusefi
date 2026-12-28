@@ -705,6 +705,13 @@ flip or inversion the grid shows.
 The page also detaches like INI pages (`CalibrationPanelKey` accepts its key; the workspace gives detached widgets
 the same supplier, and the main view shows a note while the window holds the pane).
 
+[tag:ve_autotune_overlay] `java_console/ve_autotune_overlay/build_overlay.sh` turns the autotuner into an add-on jar
+for a stock console: it copies the autotune sources, renames `VeAutotunePane` (stock has its own) and
+`TuningTableView` (the copy keeps the autotuner's hooks), routes the package-private palette and `burnTune` through
+small overlay classes, and compiles against the stock jar only. The stock console loads it as a `ConsoleTabProvider`;
+its manifest starts `com.rusefi.Launcher` with `Class-Path: rusefi_console.jar`. Keep the autotuner's code free of
+other non-stock console APIs, or add them to the overlay's renames or bridges.
+
 [tag:front_rear_cylinders] Front / rear mode (two cylinders on two `cylinderBankSelect` banks, one active
 `veAnalyzeMap` per bank; a map's bank is the trailing number of its lambda channel) keeps one
 `VeAutotunePane.Cylinder` per table. The shown cylinder lives in the pane's fields (`show` swaps them, `capture`
