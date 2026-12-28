@@ -712,18 +712,6 @@ small overlay classes, and compiles against the stock jar only. The stock consol
 its manifest starts `com.rusefi.Launcher` with `Class-Path: rusefi_console.jar`. Keep the autotuner's code free of
 other non-stock console APIs, or add them to the overlay's renames or bridges.
 
-[tag:console_redesign] `java_console/console_redesign/` is a redesigned main window shipped as an add-on jar
-(`build_redesign.sh`, compiled against a stock jar only, Java 8). The stock console's `ConsoleTabProvider` hook
-creates its **New UI** tab after connecting, and the tab opens `RedesignFrame` on that `UIContext`; the classic
-window stays open for pages not rebuilt yet. The look is a fixed flat palette in `Rd` (`[tag:fixed_color]`), never the console theme: sans-serif labels,
-monospaced numbers, and colour only for meaning (blue current/value, green on, amber warning, red alarm). `LiveData` subscribes only the channels the window shows and hands them to the EDT at a fixed
-30 Hz. `GaugeGrid` keeps its slot layout in user preferences (`rusefi/redesign`, `dashboardGauges`). Gauges, status chips and value units come from the INI's gauge and
-front-page definitions. `TuningPage` shows a stock `CalibrationDialogWidget` and copies only the bytes it changed into the stock
-Tuning tab's working tune through `UIContext.applyTuneEdit`. `StockControls` mirrors that tab's Undo, Redo,
-Write and Burn by accessible name plus the bold name in their tooltip (`TuneControlIcons.iconButton`), since
-the stock tab is not reachable through a public API. Use only public stock APIs here: the add-on must load
-into any stock console.
-
 [tag:front_rear_cylinders] Front / rear mode (two cylinders on two `cylinderBankSelect` banks, one active
 `veAnalyzeMap` per bank; a map's bank is the trailing number of its lambda channel) keeps one
 `VeAutotunePane.Cylinder` per table. The shown cylinder lives in the pane's fields (`show` swaps them, `capture`
