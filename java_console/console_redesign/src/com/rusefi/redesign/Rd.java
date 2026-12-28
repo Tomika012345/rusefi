@@ -9,26 +9,54 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * The redesigned console's look: a monochrome text screen. Light grey text on black, bright white for
- * what matters, dim grey for frames and hints, inverse video for anything selected, on or in alarm, and
- * one monospaced font throughout. [tag:fixed_color] every colour here is the text-mode palette.
+ * The redesigned console's look: flat and quiet. Soft dark greys, a sans-serif font for labels and a
+ * monospaced one for numbers, and colour only where it means something: blue for the current page and
+ * values, green for on, amber for warnings, red for alarms. [tag:fixed_color] every colour here is the
+ * redesign's own palette, independent of the console theme.
  */
 final class Rd {
     private Rd() {
     }
 
-    static final Color BG = Color.BLACK; // [tag:fixed_color]
-    static final Color FG = new Color(0xC0C0C0); // [tag:fixed_color]
-    static final Color BRIGHT = Color.WHITE; // [tag:fixed_color]
-    static final Color DIM = new Color(0x808080); // [tag:fixed_color]
-    static final Color LINE = new Color(0x585858); // [tag:fixed_color]
-    static final Color GRID = new Color(0x262626); // [tag:fixed_color]
+    static final Color BG = new Color(0x0C0C0C); // [tag:fixed_color]
+    static final Color PANEL = new Color(0x121212); // [tag:fixed_color]
+    static final Color HOVER = new Color(0x1E1E1E); // [tag:fixed_color]
+    static final Color LINE = new Color(0x2A2A2A); // [tag:fixed_color]
+    static final Color GRID = new Color(0x1F1F1F); // [tag:fixed_color]
+    static final Color TRACK = new Color(0x2C2C2C); // [tag:fixed_color]
+    static final Color FG = new Color(0xCFCFCF); // [tag:fixed_color]
+    static final Color BRIGHT = new Color(0xF2F2F2); // [tag:fixed_color]
+    static final Color DIM = new Color(0x8A8A8A); // [tag:fixed_color]
+    static final Color DISABLED = new Color(0x505050); // [tag:fixed_color]
+
+    static final Color ACCENT = new Color(0x5B9BFF); // [tag:fixed_color]
+    static final Color ON = new Color(0x4CC37A); // [tag:fixed_color]
+    static final Color ON_BG = new Color(0x15301F); // [tag:fixed_color]
+    static final Color WARN = new Color(0xF5A524); // [tag:fixed_color]
+    static final Color WARN_BG = new Color(0x33270D); // [tag:fixed_color]
+    static final Color ALERT = new Color(0xFF5A5A); // [tag:fixed_color]
+    static final Color ALERT_BG = new Color(0x3A1517); // [tag:fixed_color]
+    static final Color INFO_BG = new Color(0x15233D); // [tag:fixed_color]
+
+    static final Color TRACE_RPM = new Color(0xE0B04A); // [tag:fixed_color]
+    static final Color TRACE_MAP = new Color(0x5BB8D6); // [tag:fixed_color]
+    static final Color TRACE_LAMBDA = new Color(0xB39AE0); // [tag:fixed_color]
+    static final Color TRACE_IGN = new Color(0x7FC79A); // [tag:fixed_color]
 
     /** The text size used for nearly everything. */
     static final float TEXT = 13f;
 
-    private static final String MONO_FAMILY = pick("Cascadia Mono", "Consolas", "Lucida Console", "JetBrains Mono",
-        "DejaVu Sans Mono", "Courier New");
+    private static final String UI_FAMILY = pick("Segoe UI", "Inter", "Helvetica Neue", "Arial", "DejaVu Sans");
+    private static final String MONO_FAMILY = pick("Cascadia Mono", "Consolas", "JetBrains Mono", "DejaVu Sans Mono",
+        "Courier New");
+
+    static Font ui(float size) {
+        return new Font(UI_FAMILY, Font.PLAIN, 12).deriveFont(size);
+    }
+
+    static Font uiBold(float size) {
+        return new Font(UI_FAMILY, Font.BOLD, 12).deriveFont(size);
+    }
 
     static Font mono(float size) {
         return new Font(MONO_FAMILY, Font.PLAIN, 12).deriveFont(size);
@@ -46,7 +74,12 @@ final class Rd {
                 return family;
             }
         }
-        return Font.MONOSPACED;
+        return Font.SANS_SERIF;
+    }
+
+    /** The colour of a gauge zone: 0 normal, 1 warning, 2 danger. */
+    static Color zoneColor(int zone, Color normal) {
+        return zone == 2 ? ALERT : zone == 1 ? WARN : normal;
     }
 
     static Border line(int top, int left, int bottom, int right) {
@@ -55,7 +88,7 @@ final class Rd {
 
     static JLabel label(String text, Color color) {
         JLabel l = new JLabel(text);
-        l.setFont(mono(TEXT));
+        l.setFont(ui(TEXT));
         l.setForeground(color);
         return l;
     }
@@ -67,23 +100,26 @@ final class Rd {
         return p;
     }
 
-    /** A section title the text-mode way: bright capitals between frame lines. */
+    /** A section title: small dim capitals over a hairline. */
     static JComponent heading(String title) {
         JPanel p = panel(new BorderLayout());
-        p.setBorder(BorderFactory.createCompoundBorder(line(1, 0, 1, 0), BorderFactory.createEmptyBorder(3, 8, 3, 8)));
-        p.add(label(title.toUpperCase(Locale.ROOT), BRIGHT), BorderLayout.WEST);
+        p.setBorder(BorderFactory.createCompoundBorder(line(1, 0, 1, 0), BorderFactory.createEmptyBorder(4, 10, 4, 10)));
+        JLabel l = label(title.toUpperCase(Locale.ROOT), DIM);
+        l.setFont(uiBold(11f));
+        p.add(l, BorderLayout.WEST);
         return p;
     }
 
-    /** Text is antialiased so the screen font stays legible; lines and bars stay hard-edged. */
     static void text(Graphics2D g) {
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF);
+        g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+        g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
     }
 
     static String format(double value, int decimals) {
         if (Double.isNaN(value) || Double.isInfinite(value)) {
-            return "---";
+            return "—";
         }
         decimals = Math.max(0, Math.min(4, decimals));
         return String.format(Locale.ROOT, "%." + decimals + "f", value);
@@ -105,10 +141,10 @@ final class Rd {
             return text;
         }
         String t = text;
-        while (t.length() > 1 && fm.stringWidth(t + "~") > width) {
+        while (t.length() > 1 && fm.stringWidth(t + "…") > width) {
             t = t.substring(0, t.length() - 1);
         }
-        return t + "~";
+        return t + "…";
     }
 
     static JScrollPane scroll(JComponent view) {

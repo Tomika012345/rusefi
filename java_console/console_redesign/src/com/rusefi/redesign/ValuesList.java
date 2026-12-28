@@ -7,7 +7,7 @@ import java.util.List;
 
 /** The design's VALUES list: name (link blue), live value and unit for a set of gauges. */
 final class ValuesList extends JComponent {
-    private static final int ROW = 18;
+    private static final int ROW = 19;
     private static final int HEADER = 20;
 
     private final LiveData data;
@@ -48,14 +48,15 @@ final class ValuesList extends JComponent {
         g.setColor(Rd.BG);
         g.fillRect(0, 0, w, getHeight());
         int valueX = w - 122, unitX = w - 50;
-        g.setFont(Rd.mono(Rd.TEXT - 1));
+        g.setFont(Rd.ui(11.5f));
         FontMetrics fm = g.getFontMetrics();
         g.setColor(Rd.DIM);
         int y = fm.getAscent() + 3;
         g.drawString("Name", 8, y);
         g.drawString("Value", valueX, y);
         g.drawString("Unit", unitX, y);
-        g.setFont(Rd.mono(Rd.TEXT - 1));
+        Font names = Rd.ui(Rd.TEXT - 0.5f), numbers = Rd.mono(Rd.TEXT - 0.5f);
+        g.setFont(names);
         fm = g.getFontMetrics();
         for (int i = 0; i < rows.size(); i++) {
             GaugeSpec s = rows.get(i);
@@ -64,15 +65,10 @@ final class ValuesList extends JComponent {
             g.drawString(Rd.fit(s.shortTitle, fm, valueX - 16), 8, base);
             double v = data.value(s.channel);
             int zone = s.zone(v);
-            String text = Rd.format(v, s.decimals) + (zone == 2 ? " !!" : zone == 1 ? " !" : "");
-            if (zone == 2) {
-                g.setColor(Rd.FG);
-                g.fillRect(valueX - 2, base - fm.getAscent(), fm.stringWidth(text) + 4, fm.getHeight());
-                g.setColor(Rd.BG);
-            } else {
-                g.setColor(Rd.BRIGHT);
-            }
-            g.drawString(text, valueX, base);
+            g.setFont(numbers);
+            g.setColor(Rd.zoneColor(zone, Rd.BRIGHT));
+            g.drawString(Rd.format(v, s.decimals), valueX, base);
+            g.setFont(names);
             g.setColor(Rd.DIM);
             g.drawString(Rd.fit(s.units, fm, w - unitX - 4), unitX, base);
         }

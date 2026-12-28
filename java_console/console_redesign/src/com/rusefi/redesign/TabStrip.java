@@ -8,7 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
-/** Page tabs as text: "F2 Dashboard", the current page in inverse video. Function keys switch pages. */
+/** Page tabs: the page name with its function key in dim text; the current page is underlined in blue. */
 final class TabStrip extends JPanel {
     private final List<Tab> tabs = new ArrayList<>();
     private final Consumer<String> onSelect;
@@ -45,7 +45,7 @@ final class TabStrip extends JPanel {
         Tab(String name, String key) {
             this.name = name;
             this.key = key;
-            setFont(Rd.mono(Rd.TEXT));
+            setFont(Rd.ui(Rd.TEXT));
             setName(name);
             setToolTipText(name + " (" + key + ")");
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
@@ -72,7 +72,7 @@ final class TabStrip extends JPanel {
         @Override
         public Dimension getPreferredSize() {
             FontMetrics fm = getFontMetrics(getFont());
-            return new Dimension(fm.stringWidth(" " + key + " " + name + " ") + 2, fm.getHeight() + 6);
+            return new Dimension(fm.stringWidth(key + "  " + name) + 24, fm.getHeight() + 10);
         }
 
         @Override
@@ -81,20 +81,25 @@ final class TabStrip extends JPanel {
             Rd.text(g);
             boolean current = name.equals(selected);
             int w = getWidth(), h = getHeight();
-            g.setColor(current ? Rd.FG : Rd.BG);
+            g.setColor(hover && !current ? Rd.HOVER : Rd.BG);
             g.fillRect(0, 0, w, h);
+            if (current) {
+                g.setColor(Rd.ACCENT);
+                g.fillRect(6, h - 2, w - 12, 2);
+            }
+            g.setFont(Rd.mono(Rd.TEXT - 2));
+            FontMetrics km = g.getFontMetrics();
             g.setFont(getFont());
             FontMetrics fm = g.getFontMetrics();
-            int y = (h + fm.getAscent() - fm.getDescent()) / 2;
-            int x = 1 + fm.stringWidth(" ");
-            g.setColor(current ? Rd.BG : Rd.DIM);
+            int y = (h + fm.getAscent() - fm.getDescent()) / 2 - 1;
+            int x = 12;
+            g.setFont(Rd.mono(Rd.TEXT - 2));
+            g.setColor(Rd.DISABLED);
             g.drawString(key, x, y);
-            x += fm.stringWidth(key + " ");
-            g.setColor(current ? Rd.BG : hover ? Rd.BRIGHT : Rd.FG);
+            x += km.stringWidth(key) + fm.stringWidth("  ");
+            g.setFont(current ? Rd.uiBold(Rd.TEXT) : getFont());
+            g.setColor(current ? Rd.BRIGHT : hover ? Rd.BRIGHT : Rd.FG);
             g.drawString(name, x, y);
-            if (hover && !current) {
-                g.drawLine(x, y + 2, x + fm.stringWidth(name), y + 2);
-            }
             g.dispose();
         }
     }

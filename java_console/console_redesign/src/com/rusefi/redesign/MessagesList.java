@@ -55,7 +55,7 @@ final class MessagesList extends JComponent {
         Rd.text(g);
         g.setColor(Rd.BG);
         g.fillRect(0, 0, getWidth(), getHeight());
-        g.setFont(Rd.mono(Rd.TEXT - 1));
+        g.setFont(Rd.ui(Rd.TEXT - 0.5f));
         FontMetrics fm = g.getFontMetrics();
         int y = 6 + fm.getAscent();
         if (lines.isEmpty()) {
@@ -63,13 +63,15 @@ final class MessagesList extends JComponent {
             g.drawString("No messages yet", 8, y);
         }
         for (String[] line : lines) {
+            g.setFont(Rd.mono(Rd.TEXT - 1.5f));
             g.setColor(Rd.DIM);
-            g.drawString(line[0], 8, y);
-            int x = 8 + fm.stringWidth(line[0]) + 6;
+            g.drawString(line[0], 10, y);
+            int x = 10 + g.getFontMetrics().stringWidth(line[0]) + 8;
+            g.setFont(Rd.ui(Rd.TEXT - 0.5f));
             String lower = line[1].toLowerCase(Locale.ROOT);
             boolean warn = lower.contains("warn") || lower.contains("error") || lower.contains("fail");
-            String text = Rd.fit((warn ? "! " : "") + line[1], fm, getWidth() - x - 6);
-            g.setColor(warn ? Rd.BRIGHT : Rd.FG);
+            String text = Rd.fit(line[1], fm, getWidth() - x - 6);
+            g.setColor(warn ? Rd.WARN : Rd.FG);
             g.drawString(text, x, y);
             y += ROW;
         }

@@ -15,7 +15,7 @@ import java.awt.event.WindowEvent;
 import java.net.URI;
 
 /**
- * [tag:console_redesign] The redesigned main window, a monochrome text screen. It runs on the stock console's
+ * [tag:console_redesign] The redesigned main window. It runs on the stock console's
  * connection, INI and tune (the {@link UIContext} the stock console hands its add-on tabs); the stock window
  * stays open behind it as Window → Classic console for every page the new window does not have yet.
  */
@@ -31,6 +31,7 @@ final class RedesignFrame extends JFrame {
     private final CardLayout cards = new CardLayout();
     private final JPanel content = new JPanel(cards);
     private final TabStrip tabs = new TabStrip(this::showPage);
+    private final JLabel state = new JLabel();
     private final JLabel status = new JLabel();
     private final Timer sync;
     private IniFileModel shownIni;
@@ -133,7 +134,9 @@ final class RedesignFrame extends JFrame {
         }
         String state = demo ? "DEMO" : connected ? "ONLINE" : "OFFLINE";
         String port = demo ? "demo engine" : target == null || target.isEmpty() ? "not connected" : target;
-        status.setText(" " + state + " │ " + port + " │ " + board + " │ " + Math.round(data.responseHz()) + " Hz │ Log: off");
+        this.state.setText("● " + state);
+        this.state.setForeground(demo ? Rd.WARN : connected ? Rd.ON : Rd.ALERT);
+        status.setText(port + "   ·   " + board + "   ·   " + Math.round(data.responseHz()) + " Hz   ·   Log: off");
     }
 
     // ------------------------------------------------------------------ header
@@ -141,11 +144,12 @@ final class RedesignFrame extends JFrame {
     private JComponent header() {
         JPanel header = Rd.panel(new BorderLayout());
         JPanel menus = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        menus.setBackground(Rd.FG);
-        JLabel brand = new JLabel(" rusEFI ");
-        brand.setFont(Rd.monoBold(Rd.TEXT));
-        brand.setForeground(Rd.BG);
-        brand.setBorder(BorderFactory.createEmptyBorder(3, 4, 3, 6));
+        menus.setBackground(Rd.BG);
+        menus.setBorder(Rd.line(0, 0, 1, 0));
+        JLabel brand = new JLabel("rusEFI");
+        brand.setFont(Rd.uiBold(Rd.TEXT));
+        brand.setForeground(Rd.ACCENT);
+        brand.setBorder(BorderFactory.createEmptyBorder(4, 10, 4, 8));
         menus.add(brand);
         menus.add(menu("File", item("Close this window", this::dispose)));
         JMenuItem[] view = new JMenuItem[PAGES.length];
@@ -159,16 +163,16 @@ final class RedesignFrame extends JFrame {
         header.add(menus, BorderLayout.NORTH);
 
         JPanel tabRow = Rd.panel(new BorderLayout());
-        tabRow.setBorder(BorderFactory.createCompoundBorder(Rd.line(0, 0, 1, 0), BorderFactory.createEmptyBorder(3, 4, 3, 4)));
+        tabRow.setBorder(BorderFactory.createCompoundBorder(Rd.line(0, 0, 1, 0), BorderFactory.createEmptyBorder(2, 4, 0, 6)));
         tabRow.add(tabs, BorderLayout.WEST);
-        JPanel tools = Rd.panel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        JPanel tools = Rd.panel(new FlowLayout(FlowLayout.RIGHT, 2, 4));
         for (String[] b : new String[][]{{"Undo", "Undo"}, {"Redo", "Redo"}, {"Write", "Write to ECU"},
             {"Burn", "Burn to flash"}, {"Log", "Start data log"}}) {
-            TextButton button = new TextButton(b[0], b[1] + " (on the Tuning page, coming next)");
+            FlatButton button = new FlatButton(b[0], b[1] + " (on the Tuning page, coming next)");
             button.setEnabled(false);
             tools.add(button);
         }
-        TextButton full = new TextButton("Full", "Full screen");
+        FlatButton full = new FlatButton("Full screen", "Full screen");
         full.addActionListener(e -> toggleFullScreen());
         tools.add(full);
         tabRow.add(tools, BorderLayout.EAST);
@@ -176,17 +180,17 @@ final class RedesignFrame extends JFrame {
         return header;
     }
 
-    /** A menu title on the inverse menu bar; it turns normal video while the mouse is over it. */
+    /** A menu title on the menu bar. */
     private static JComponent menu(String title, JMenuItem... items) {
-        JLabel label = new JLabel(" " + title + " ");
-        label.setFont(Rd.mono(Rd.TEXT));
-        label.setForeground(Rd.BG);
-        label.setBackground(Rd.FG);
+        JLabel label = new JLabel(title);
+        label.setFont(Rd.ui(Rd.TEXT - 0.5f));
+        label.setForeground(Rd.FG);
+        label.setBackground(Rd.BG);
         label.setOpaque(true);
-        label.setBorder(BorderFactory.createEmptyBorder(3, 4, 3, 4));
+        label.setBorder(BorderFactory.createEmptyBorder(4, 9, 4, 9));
         JPopupMenu popup = new JPopupMenu();
         popup.setBackground(Rd.BG);
-        popup.setBorder(BorderFactory.createLineBorder(Rd.FG));
+        popup.setBorder(BorderFactory.createLineBorder(Rd.LINE));
         for (JMenuItem item : items) {
             popup.add(item);
         }
@@ -198,14 +202,14 @@ final class RedesignFrame extends JFrame {
 
             @Override
             public void mouseEntered(MouseEvent e) {
-                label.setBackground(Rd.BG);
+                label.setBackground(Rd.HOVER);
                 label.setForeground(Rd.BRIGHT);
             }
 
             @Override
             public void mouseExited(MouseEvent e) {
-                label.setBackground(Rd.FG);
-                label.setForeground(Rd.BG);
+                label.setBackground(Rd.BG);
+                label.setForeground(Rd.FG);
             }
         });
         return label;
@@ -213,7 +217,7 @@ final class RedesignFrame extends JFrame {
 
     private static JMenuItem item(String title, Runnable action) {
         JMenuItem item = new JMenuItem(title);
-        item.setFont(Rd.mono(Rd.TEXT));
+        item.setFont(Rd.ui(Rd.TEXT));
         item.setBackground(Rd.BG);
         item.setForeground(Rd.FG);
         item.addActionListener(e -> action.run());
@@ -249,11 +253,12 @@ final class RedesignFrame extends JFrame {
         JPanel inner = Rd.panel(new GridLayout(0, 1, 0, 6));
         inner.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Rd.LINE),
             BorderFactory.createEmptyBorder(14, 24, 14, 24)));
-        JLabel title = Rd.label(page.toUpperCase(java.util.Locale.ROOT), Rd.BRIGHT);
+        JLabel title = Rd.label(page, Rd.BRIGHT);
+        title.setFont(Rd.uiBold(16f));
         title.setHorizontalAlignment(SwingConstants.CENTER);
         JLabel note = Rd.label("Not in the new window yet. It works in the classic console.", Rd.FG);
         note.setHorizontalAlignment(SwingConstants.CENTER);
-        TextButton open = new TextButton("Open classic console", "Bring the classic console to the front");
+        FlatButton open = new FlatButton("Open classic console", "Bring the classic console to the front");
         open.addActionListener(e -> showClassic());
         JPanel buttonRow = Rd.panel(new FlowLayout(FlowLayout.CENTER, 0, 0));
         buttonRow.add(open);
@@ -265,12 +270,16 @@ final class RedesignFrame extends JFrame {
     }
 
     private JComponent statusBar() {
-        JPanel bar = new JPanel(new BorderLayout());
-        bar.setBackground(Rd.FG);
-        status.setFont(Rd.mono(Rd.TEXT - 1));
-        status.setForeground(Rd.BG);
-        status.setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 4));
-        bar.add(status, BorderLayout.WEST);
+        JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        bar.setBackground(Rd.BG);
+        bar.setBorder(Rd.line(1, 0, 0, 0));
+        state.setFont(Rd.uiBold(Rd.TEXT - 1.5f));
+        state.setBorder(BorderFactory.createEmptyBorder(3, 10, 3, 10));
+        bar.add(state);
+        status.setFont(Rd.ui(Rd.TEXT - 1.5f));
+        status.setForeground(Rd.DIM);
+        status.setBorder(BorderFactory.createEmptyBorder(3, 2, 3, 4));
+        bar.add(status);
         return bar;
     }
 }

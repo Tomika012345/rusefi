@@ -14,13 +14,15 @@ final class GraphLog extends JComponent {
     static final class Trace {
         final String channel;
         final String label;
+        final Color color;
                 final double min;
         final double max;
         final int decimals;
 
-        Trace(String channel, String label, double min, double max, int decimals) {
+        Trace(String channel, String label, Color color, double min, double max, int decimals) {
             this.channel = channel;
             this.label = label;
+            this.color = color;
             this.min = min;
             this.max = max > min ? max : min + 1;
             this.decimals = decimals;
@@ -59,7 +61,7 @@ final class GraphLog extends JComponent {
         }
         int plotW = w - AXIS_LEFT - 2;
         int stripH = (h - AXIS_BOTTOM) / traces.size();
-        Font axis = Rd.mono(11f);
+        Font axis = Rd.mono(10.5f);
         for (int i = 0; i < traces.size(); i++) {
             Trace t = traces.get(i);
             int top = i * stripH;
@@ -73,10 +75,8 @@ final class GraphLog extends JComponent {
             int padTop = 12, padBottom = 12;
             for (int k = 0; k < levels.length; k++) {
                 int y = (int) Math.round(yOf(levels[k], t, top + padTop, bottom - padBottom));
-                g.setColor(Rd.LINE);
-                for (int x = AXIS_LEFT; x < w; x += 4) {
-                    g.drawLine(x, y, x, y);
-                }
+                g.setColor(Rd.GRID);
+                g.drawLine(AXIS_LEFT, y, w, y);
                 String s = Rd.trim(levels[k]);
                 g.setColor(Rd.DIM);
                 int ty = k == 0 ? y + fm.getAscent() - 2 : k == 2 ? y - 2 : y + fm.getAscent() / 2 - 1;
@@ -103,25 +103,25 @@ final class GraphLog extends JComponent {
             }
             Shape clip = g.getClip();
             g.clipRect(AXIS_LEFT, top + 1, w - AXIS_LEFT, stripH - 1);
-            g.setColor(Rd.BRIGHT);
-            g.setStroke(new BasicStroke(1f));
+            g.setColor(t.color);
+            g.setStroke(new BasicStroke(1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
             g.draw(path);
             g.setStroke(new BasicStroke(1f));
             g.setClip(clip);
             // chip: label and value
-            Font chipFont = Rd.mono(Rd.TEXT - 1);
+            Font chipFont = Rd.ui(Rd.TEXT - 1);
             g.setFont(chipFont);
             fm = g.getFontMetrics();
             String value = Rd.format(data.value(t.channel), t.decimals);
             int chipX = AXIS_LEFT + 10, chipY = top + 6;
             int chipW = fm.stringWidth(t.label) + 18 + fm.stringWidth(value) + 10;
             int chipH = fm.getHeight() + 2;
-            g.setColor(Rd.BG);
-            g.fillRect(chipX, chipY, chipW, chipH);
+            g.setColor(Rd.PANEL);
+            g.fillRoundRect(chipX, chipY, chipW, chipH, 6, 6);
             g.setColor(Rd.LINE);
-            g.drawRect(chipX, chipY, chipW, chipH);
+            g.drawRoundRect(chipX, chipY, chipW, chipH, 6, 6);
             int baseline = chipY + 1 + fm.getAscent();
-            g.setColor(Rd.FG);
+            g.setColor(t.color);
             g.drawString(t.label, chipX + 8, baseline);
             g.setColor(Rd.BRIGHT);
             g.drawString(value, chipX + 8 + fm.stringWidth(t.label) + 10, baseline);

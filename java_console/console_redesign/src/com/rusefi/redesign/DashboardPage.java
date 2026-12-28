@@ -30,11 +30,12 @@ final class DashboardPage extends JPanel {
         {"Inj pulse", "actualLastInjectionGauge"},
         {"Trigger errors", "triggerErrorsCounterGauge"},
     };
+    private static final Color[] TRACE_COLORS = {Rd.TRACE_RPM, Rd.TRACE_MAP, Rd.TRACE_LAMBDA, Rd.TRACE_IGN};
     private static final String[] TRACE_LABELS = {"RPM", "MAP", "Lambda", "Ignition"};
 
     private final LiveData data;
     private final JPanel gaugeRow = new JPanel(new GridLayout(1, 0, 0, 0));
-    private final List<TextGauge> gauges = new ArrayList<>();
+    private final List<ArcGauge> gauges = new ArrayList<>();
     private final GraphLog graph;
     private final StatusGrid status;
     private final ValuesList values;
@@ -50,16 +51,21 @@ final class DashboardPage extends JPanel {
 
         gaugeRow.setBackground(Rd.BG);
         gaugeRow.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
-        gaugeRow.setPreferredSize(new Dimension(800, 112));
+        gaugeRow.setPreferredSize(new Dimension(800, 136));
 
         JPanel left = Rd.panel(new BorderLayout());
         left.add(gaugeRow, BorderLayout.NORTH);
 
         JPanel graphPanel = Rd.panel(new BorderLayout());
         JPanel graphHead = Rd.panel(new BorderLayout());
-        graphHead.setBorder(BorderFactory.createCompoundBorder(Rd.line(1, 0, 1, 0), BorderFactory.createEmptyBorder(1, 8, 1, 4)));
-        graphHead.add(Rd.label("GRAPH LOG  last " + LiveData.HISTORY_SECONDS + " s, " + LiveData.RATE_HZ + " Hz", Rd.BRIGHT), BorderLayout.WEST);
-        TextButton pause = new TextButton("Pause", "Freeze the graph log");
+        graphHead.setBorder(BorderFactory.createCompoundBorder(Rd.line(1, 0, 1, 0), BorderFactory.createEmptyBorder(2, 10, 2, 4)));
+        JPanel graphTitle = Rd.panel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        JLabel graphLabel = Rd.label("GRAPH LOG", Rd.DIM);
+        graphLabel.setFont(Rd.uiBold(11f));
+        graphTitle.add(graphLabel);
+        graphTitle.add(Rd.label("   last " + LiveData.HISTORY_SECONDS + " s · " + LiveData.RATE_HZ + " Hz", Rd.DISABLED));
+        graphHead.add(graphTitle, BorderLayout.WEST);
+        FlatButton pause = new FlatButton("Pause", "Freeze the graph log");
         pause.addActionListener(e -> {
             data.setPaused(!data.isPaused());
             pause.setText(data.isPaused() ? "Resume" : "Pause");
@@ -79,7 +85,7 @@ final class DashboardPage extends JPanel {
         c.weightx = 1;
         c.gridy = 0;
         JComponent statusHead = Rd.heading("Status");
-        statusHead.setBorder(BorderFactory.createCompoundBorder(Rd.line(0, 0, 1, 0), BorderFactory.createEmptyBorder(3, 8, 3, 8)));
+        statusHead.setBorder(BorderFactory.createCompoundBorder(Rd.line(0, 0, 1, 0), BorderFactory.createEmptyBorder(4, 10, 4, 10)));
         side.add(statusHead, c);
         c.gridy = 1;
         c.weighty = 0.6;
@@ -115,7 +121,7 @@ final class DashboardPage extends JPanel {
                 // the INI's ±100° timing gauge: show the range an engine runs in
                 spec = spec.withRange(-10, 50);
             }
-            TextGauge gauge = new TextGauge(spec);
+            ArcGauge gauge = new ArcGauge(spec);
             gauges.add(gauge);
             gaugeRow.add(gauge);
             if (spec == null) {
@@ -131,7 +137,7 @@ final class DashboardPage extends JPanel {
                 if (!spec.units.isEmpty() && i != 0 && i != 2) {
                     label = label + " " + spec.units;
                 }
-                traces.add(new GraphLog.Trace(spec.channel, label, spec.min, spec.max, spec.decimals));
+                traces.add(new GraphLog.Trace(spec.channel, label, TRACE_COLORS[i], spec.min, spec.max, spec.decimals));
             }
         }
         for (String[] slot : EXTRA_VALUES) {
@@ -152,7 +158,7 @@ final class DashboardPage extends JPanel {
     }
 
     void refresh() {
-        for (TextGauge g : gauges) {
+        for (ArcGauge g : gauges) {
             if (g.spec() != null) {
                 g.setValue(data.value(g.spec().channel));
             }
@@ -167,7 +173,7 @@ final class DashboardPage extends JPanel {
         return status;
     }
 
-    List<TextGauge> gaugesForTests() {
+    List<ArcGauge> gaugesForTests() {
         return gauges;
     }
 
