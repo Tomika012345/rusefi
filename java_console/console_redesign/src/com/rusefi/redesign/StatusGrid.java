@@ -27,10 +27,10 @@ final class StatusGrid extends JPanel {
     private ConfigurationImage image;
 
     StatusGrid(LiveData data) {
-        super(new GridLayout(0, 2, 4, 3));
+        super(new GridLayout(0, 2, 6, 1));
         this.data = data;
-        setBackground(Rd.PANEL);
-        setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
+        setBackground(Rd.BG);
+        setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
         data.addListener(this::refresh);
     }
 
@@ -180,8 +180,8 @@ final class StatusGrid extends JPanel {
         private Tone tone = Tone.OFF;
 
         Chip() {
-            setFont(Rd.ui(12f));
-            setPreferredSize(new Dimension(150, 22));
+            setFont(Rd.mono(Rd.TEXT - 1));
+            setPreferredSize(new Dimension(150, 19));
         }
 
         void show(String text, Tone tone) {
@@ -201,46 +201,24 @@ final class StatusGrid extends JPanel {
             return text;
         }
 
+        /**
+         * Off reads as plain text; on, information and warnings in inverse video; errors in inverse video
+         * with "!" marks, so a fault stands out without colour.
+         */
         @Override
         protected void paintComponent(Graphics graphics) {
             Graphics2D g = (Graphics2D) graphics.create();
-            Rd.antialias(g);
-            Color bg, line, fg;
-            switch (tone) {
-                case ON:
-                    bg = Rd.ON_BG;
-                    line = Rd.ON_LINE;
-                    fg = Color.WHITE;
-                    break;
-                case INFO:
-                    bg = Rd.INFO_BG;
-                    line = Rd.INFO_LINE;
-                    fg = Color.WHITE;
-                    break;
-                case WARN:
-                    bg = Rd.WARN_BG;
-                    line = Rd.WARN_LINE;
-                    fg = Color.WHITE;
-                    break;
-                case ALERT:
-                    bg = Rd.ALERT_BG;
-                    line = Rd.ALERT_LINE;
-                    fg = Color.WHITE;
-                    break;
-                default:
-                    bg = Rd.BG;
-                    line = Rd.LINE;
-                    fg = Rd.TEXT_2;
-            }
-            g.setColor(bg);
-            g.fillRect(0, 0, getWidth(), getHeight());
-            g.setColor(line);
-            g.drawRect(0, 0, getWidth() - 1, getHeight() - 1);
-            g.setFont(getFont());
+            Rd.text(g);
+            int w = getWidth(), h = getHeight();
+            boolean inverse = tone != Tone.OFF;
+            g.setColor(inverse ? (tone == Tone.ALERT || tone == Tone.WARN ? Rd.BRIGHT : Rd.FG) : Rd.BG);
+            g.fillRect(0, 0, w, h);
+            g.setFont(tone == Tone.ALERT ? Rd.monoBold(Rd.TEXT - 1) : getFont());
             FontMetrics fm = g.getFontMetrics();
-            String t = RoundGauge.fit(text, fm, getWidth() - 8);
-            g.setColor(fg);
-            g.drawString(t, (getWidth() - fm.stringWidth(t)) / 2, (getHeight() + fm.getAscent() - fm.getDescent()) / 2);
+            String shown = tone == Tone.ALERT ? "!! " + text + " !!" : tone == Tone.WARN ? "! " + text : text;
+            String t = Rd.fit(shown, fm, w - 8);
+            g.setColor(inverse ? Rd.BG : Rd.FG);
+            g.drawString(t, 6, (h + fm.getAscent() - fm.getDescent()) / 2);
             g.dispose();
         }
     }
